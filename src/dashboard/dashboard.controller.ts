@@ -1,7 +1,7 @@
-import { Controller, Get, Headers, MessageEvent, Query, Sse } from '@nestjs/common';
+import { Controller, Get, Headers, MessageEvent, Sse } from '@nestjs/common';
 import { interval, Observable } from 'rxjs';
 import { AlarmsService } from '../alarms/alarms.service';
-import { AllowQueryToken } from '../auth/auth.guard';
+import { AllowCookieToken } from '../auth/auth.guard';
 import { AuthService } from '../auth/auth.service';
 import { Sample } from '../ingestion/sample';
 import { LatestSample, MeasurementsService } from '../measurements/measurements.service';
@@ -57,17 +57,19 @@ export class DashboardController {
    *   ping:   a cada KEEPALIVE_MS, sem conteúdo
    * As amostras saem agrupadas a cada LIVE_FLUSH_MS (LiveFeedService).
    *
-   * O guard só confere o token na conexão; a cada ping ele é conferido de
+   * O navegador se autentica pelo cookie HttpOnly gravado no login (o
+   * EventSource não envia cabeçalhos); outros clientes podem usar o cabeçalho
+   * Authorization. O guard só confere o token na conexão; a cada ping ele é conferido de
    * novo, e o stream encerra se deixou de valer (venceu, usuário desativado
    * ou senha trocada).
    */
-  @AllowQueryToken()
+  @AllowCookieToken()
   @Sse('stream')
   stream(
     @Headers('authorization') authorization?: string,
-    @Query('token') queryToken?: string,
+    @Headers('cookie') cookie?: string,
   ): Observable<MessageEvent> {
-    const token = AuthService.extractToken(authorization, queryToken);
+    const token = AuthService.extractToken(authorization, cookie);
     return new Observable<MessageEvent>((subscriber) => {
       this.metrics.sseConnected();
       const subscriptions = [

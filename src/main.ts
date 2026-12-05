@@ -4,6 +4,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'path';
 import { AppModule } from './app.module';
 import { Env } from './config/env.validation';
+import { OriginCheckedIoAdapter } from './realtime/origin-io.adapter';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -21,6 +22,10 @@ async function bootstrap() {
   });
 
   const config = app.get<ConfigService<Env, true>>(ConfigService);
+  // socket.io: recusa no handshake as origens fora de ALLOWED_ORIGINS.
+  app.useWebSocketAdapter(
+    new OriginCheckedIoAdapter(app, config.get('ALLOWED_ORIGINS', { infer: true })),
+  );
   const port = config.get('PORT', { infer: true });
   await app.listen(port);
   console.log(`TALOS em http://localhost:${port} (API em /api)`);

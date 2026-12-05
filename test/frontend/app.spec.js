@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/dom';
 import userEvent from '@testing-library/user-event';
-import { loadModule, loadPage, mockApi, requestsTo } from './helpers.js';
+import { loadModule, loadPage, mockApi, requestsTo, response } from './helpers.js';
 
 const mockGoTo = jest.fn();
 jest.mock('../../public/js/navigation.js', () => ({ goTo: (url) => mockGoTo(url) }));
@@ -57,6 +57,8 @@ async function openApp({ enabled = false, role = 'admin', routes = {} } = {}) {
     'GET /api/dashboard/tags': [],
     'GET /api/tags': TAGS,
     'GET /api/auth/me': { username: 'operador', role },
+    'POST /api/auth/session': response(null, 204),
+    'POST /api/auth/logout': response(null, 204),
     ...routes,
   });
   const app = await loadModule('app.js');
@@ -178,17 +180,20 @@ describe('tempo real (SSE)', () => {
 });
 
 describe('com autenticação', () => {
-  it('mostra o usuário, usa o token no stream e "Sair" encerra a sessão', async () => {
+  it('mostra o usuário, abre o stream pelo cookie e "Sair" encerra a sessão', async () => {
     localStorage.setItem('talos_token', 'tok');
     localStorage.setItem('talos_user', 'operador');
-    await openApp({ enabled: true });
+    const api = await openApp({ enabled: true });
 
     expect(screen.getByText('operador')).toBeInTheDocument();
     expect(screen.getByText('Administrador')).toBeInTheDocument();
-    expect(FakeEventSource.last.url).toBe('/api/dashboard/stream?token=tok');
+    // O token não vai na URL: o cookie HttpOnly é gravado antes de abrir o stream.
+    expect(requestsTo(api, 'POST', '/api/auth/session')).toHaveLength(1);
+    expect(FakeEventSource.last.url).toBe('/api/dashboard/stream');
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Sair' }));
     expect(localStorage.getItem('talos_token')).toBeNull();
+    expect(requestsTo(api, 'POST', '/api/auth/logout')).toHaveLength(1);
     expect(mockGoTo).toHaveBeenCalledWith('/login.html');
   });
 

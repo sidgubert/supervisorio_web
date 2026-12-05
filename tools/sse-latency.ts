@@ -44,13 +44,14 @@ async function main() {
   const base = (opts.url ?? `http://localhost:${env.PORT}`).replace(/\/$/, '');
   const seconds = numberOption(opts, 'seconds', 60);
 
-  let url = `${base}/api/dashboard/stream`;
+  // Fora do navegador, o token vai no cabeçalho (o painel usa o cookie HttpOnly).
+  const headers: Record<string, string> = {};
   if (env.AUTH_ENABLED) {
-    url += `?token=${encodeURIComponent(await login(base, env.AUTH_USER, env.AUTH_PASSWORD))}`;
+    headers.Authorization = `Bearer ${await login(base, env.AUTH_USER, env.AUTH_PASSWORD)}`;
   }
 
   const controller = new AbortController();
-  const res = await fetch(url, { signal: controller.signal });
+  const res = await fetch(`${base}/api/dashboard/stream`, { headers, signal: controller.signal });
   if (!res.ok || !res.body) throw new Error(`SSE respondeu HTTP ${res.status}`);
   console.log(`Conectado a ${base}; medindo por ${seconds} s...`);
 

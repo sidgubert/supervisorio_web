@@ -2,8 +2,9 @@ import { goTo } from './navigation.js';
 
 /**
  * Sessão no navegador. Com AUTH_ENABLED=true, a API exige um token em toda
- * requisição: no cabeçalho Authorization (fetch) ou em ?token= (EventSource,
- * que não envia cabeçalhos).
+ * requisição: no cabeçalho Authorization (fetch) ou, no stream SSE, num cookie
+ * HttpOnly que a própria API grava (o EventSource não envia cabeçalhos, e o
+ * token na URL ficaria no histórico e em logs de proxy).
  */
 const TOKEN_KEY = 'talos_token';
 const USER_KEY = 'talos_user';
@@ -67,11 +68,22 @@ export async function apiFetch(url, options = {}) {
   return res;
 }
 
-/** URL com ?token= (para EventSource). */
-export function withToken(url) {
-  const token = getToken();
-  if (!token) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
+/**
+ * Garante o cookie do stream SSE a partir do token guardado (sessões abertas
+ * antes do cookie existir, ou cujo cookie expirou antes do token).
+ */
+export async function ensureStreamCookie() {
+  if (!getToken()) return;
+  await apiFetch('/api/auth/session', { method: 'POST' }).catch(() => undefined);
+}
+
+/**
+ * Encerra a sessão: esquece o token guardado e pede à API que apague o cookie
+ * do stream (keepalive: o pedido segue mesmo com a página indo para o login).
+ */
+export function logout() {
+  clearSession();
+  fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => undefined);
 }
 
 /** Com a autenticação ligada e sem token, vai para o login. Devolve se está ligada. */
