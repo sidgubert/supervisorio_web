@@ -9,9 +9,12 @@ import {
   HttpStatus,
   Ip,
   Post,
+  Req,
+  Res,
   UnauthorizedException,
 } from '@nestjs/common';
 import { IsString, MaxLength } from 'class-validator';
+import type { Request, Response } from 'express';
 import { ChangePasswordDto } from '../users/dto/user.dto';
 import { UsersService } from '../users/users.service';
 import { CurrentUser } from './auth.guard';
@@ -49,7 +52,8 @@ export class AuthController {
   }
 
   /**
-   * Devolve um token válido por 24 h. Depois de MAX_LOGIN_ATTEMPTS senhas
+   * Devolve um token válido por 24 h e grava o mesmo token no cookie HttpOnly
+   * usado pelo stream SSE. Depois de MAX_LOGIN_ATTEMPTS senhas
    * erradas num minuto para o mesmo usuário, vindas do mesmo IP, responde 429:
    * adivinhar a senha por tentativa e erro fica inviável. A chave inclui o
    * usuário porque, atrás de um proxy ou do Docker, todos chegam com o mesmo
@@ -60,10 +64,38 @@ export class AuthController {
   @Public()
   @Post('login')
   @HttpCode(200)
-  async login(@Body() body: LoginDto, @Ip() ip: string) {
-    return this.limited(`${ip}|${body.username}`, () =>
+  async login(
+    @Body() body: LoginDto,
+    @Ip() ip: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.limited(`${ip}|${body.username}`, () =>
       this.auth.login(body.username, body.password),
     );
+    this.setCookie(req, res, result.token);
+    return result;
+  }
+
+  /**
+   * Grava o cookie do stream SSE com o token do cabeçalho Authorization. O
+   * painel chama ao abrir, para sessões iniciadas antes do cookie existir ou
+   * cujo cookie se perdeu. Só aceita o cabeçalho (o guard não lê cookie aqui),
+   * então outro site não consegue chamar em nome do usuário.
+   */
+  @Post('session')
+  @HttpCode(204)
+  session(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const token = AuthService.extractToken(req.headers.authorization);
+    if (this.auth.isEnabled() && token) this.setCookie(req, res, token);
+  }
+
+  /** Apaga o cookie do stream (o painel também esquece o token guardado). */
+  @Public()
+  @Post('logout')
+  @HttpCode(204)
+  logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    res.setHeader('Set-Cookie', AuthService.clearSessionCookie(req.secure));
   }
 
   /** Quem está autenticado, com o perfil (401 sem token válido). */
@@ -82,15 +114,26 @@ export class AuthController {
   async changePassword(
     @Body() body: ChangePasswordDto,
     @Ip() ip: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
     @CurrentUser() user?: AuthUser,
   ) {
     if (!this.auth.isEnabled() || !user) {
       throw new BadRequestException('A autenticação está desligada.');
     }
-    return this.limited(`${ip}|${user.username}`, async () => {
+    const result = await this.limited(`${ip}|${user.username}`, async () => {
       await this.users.changePassword(user.username, body.current, body.password);
       return { token: this.auth.sign(user.username, Date.now() + TOKEN_TTL_MS) };
     });
+    this.setCookie(req, res, result.token);
+    return result;
+  }
+
+  /** Cookie HttpOnly do stream SSE (ver SESSION_COOKIE); com a autenticação desligada, nada. */
+  private setCookie(req: Request, res: Response, token: string) {
+    if (this.auth.isEnabled()) {
+      res.setHeader('Set-Cookie', AuthService.sessionCookie(token, req.secure));
+    }
   }
 
   /** Executa `fn`, contando as senhas erradas (401/403) da chave; bloqueada, responde 429. */

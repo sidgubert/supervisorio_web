@@ -13,6 +13,14 @@ export interface AuthUser {
 /** Validade do token. */
 export const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Cookie com o token, só para o stream SSE: o EventSource não envia
+ * cabeçalhos, e o token na URL (?token=) acabaria em históricos do navegador e
+ * logs de proxy. HttpOnly (o JavaScript da página não lê), SameSite=Strict (não
+ * vai em requisições iniciadas por outro site) e Path=/api.
+ */
+export const SESSION_COOKIE = 'talos_token';
+
 /** Usuário atribuído às requisições quando a autenticação está desligada (sem restrição de perfil). */
 export const ANONYMOUS: AuthUser = { username: 'anônimo', role: 'admin' };
 
@@ -74,12 +82,30 @@ export class AuthService {
     }
   }
 
-  /** Token do cabeçalho "Authorization: Bearer ..." ou do parâmetro ?token= (SSE). */
-  static extractToken(authorization: unknown, queryToken: unknown): string | undefined {
+  /**
+   * Token do cabeçalho "Authorization: Bearer ..." ou, se não houver, do
+   * cookie SESSION_COOKIE (cabeçalho Cookie; passe-o só nas rotas que aceitam
+   * o cookie, ver @AllowCookieToken).
+   */
+  static extractToken(authorization: unknown, cookieHeader?: unknown): string | undefined {
     if (typeof authorization === 'string' && authorization.startsWith('Bearer ')) {
       return authorization.slice(7);
     }
-    return typeof queryToken === 'string' ? queryToken : undefined;
+    return readCookie(cookieHeader, SESSION_COOKIE);
+  }
+
+  /**
+   * Cabeçalho Set-Cookie com o token (24 h). Secure quando a requisição chegou
+   * por HTTPS: em HTTP puro (laboratório) o navegador descartaria o cookie.
+   */
+  static sessionCookie(token: string, secure: boolean): string {
+    const maxAge = Math.floor(TOKEN_TTL_MS / 1000);
+    return cookie(`${SESSION_COOKIE}=${token}`, maxAge, secure);
+  }
+
+  /** Cabeçalho Set-Cookie que apaga o cookie do token. */
+  static clearSessionCookie(secure: boolean): string {
+    return cookie(`${SESSION_COOKIE}=`, 0, secure);
   }
 
   /** Token para o usuário, preso à senha atual dele. */
@@ -94,6 +120,24 @@ export class AuthService {
       .update(payload)
       .digest('base64url');
   }
+}
+
+function cookie(pair: string, maxAge: number, secure: boolean): string {
+  const attrs = [pair, 'Path=/api', `Max-Age=${maxAge}`, 'HttpOnly', 'SameSite=Strict'];
+  if (secure) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+/** Valor de um cookie no cabeçalho Cookie ("a=1; b=2"), sem dependência extra. */
+export function readCookie(header: unknown, name: string): string | undefined {
+  if (typeof header !== 'string') return undefined;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0 || part.slice(0, eq).trim() !== name) continue;
+    const value = part.slice(eq + 1).trim();
+    return value || undefined;
+  }
+  return undefined;
 }
 
 /**

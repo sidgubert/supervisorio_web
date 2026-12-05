@@ -51,6 +51,11 @@ export interface Env {
   AUTH_USER: string;
   AUTH_PASSWORD: string;
   AUTH_SECRET: string;
+  /**
+   * Origens (ex: https://painel.exemplo.com) que podem abrir o socket.io
+   * /live pelo navegador. Vazia = só a própria origem da API.
+   */
+  ALLOWED_ORIGINS: string[];
   /** Banda morta padrão dos alarmes, em % do |limite| (quando a tag não define a sua). */
   ALARM_HYSTERESIS_PCT: number;
   /** Retenção do histórico bruto (TimescaleDB). */
@@ -146,6 +151,31 @@ export function validateEnv(raw: Raw): Env {
     return v;
   };
 
+  /** Lista separada por vírgula de origens http(s), sem caminho. */
+  const origins = (key: string): string[] => {
+    const list = str(key, '')
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean);
+    const valid: string[] = [];
+    for (const o of list) {
+      let u: URL | undefined;
+      try {
+        u = new URL(o);
+      } catch {
+        u = undefined;
+      }
+      if (!u || !['http:', 'https:'].includes(u.protocol) || o.replace(/\/$/, '') !== u.origin) {
+        errors.push(
+          `${key}: "${o}" deve ser uma origem como https://painel.exemplo.com (sem caminho)`,
+        );
+      } else {
+        valid.push(u.origin);
+      }
+    }
+    return valid;
+  };
+
   const env: Env = {
     DB_HOST: str('DB_HOST', 'localhost'),
     DB_PORT: int('DB_PORT', 5432, 1, 65535),
@@ -185,6 +215,7 @@ export function validateEnv(raw: Raw): Env {
     AUTH_USER: str('AUTH_USER', 'operador'),
     AUTH_PASSWORD: str('AUTH_PASSWORD', ''),
     AUTH_SECRET: str('AUTH_SECRET', ''),
+    ALLOWED_ORIGINS: origins('ALLOWED_ORIGINS'),
     ALARM_HYSTERESIS_PCT: num('ALARM_HYSTERESIS_PCT', 2, 0, 50),
     RETENTION_ENABLED: bool('RETENTION_ENABLED', false),
     RETENTION_DAYS: int('RETENTION_DAYS', 90, MIN_RETENTION_DAYS, 36_500),

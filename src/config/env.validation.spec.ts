@@ -37,6 +37,7 @@ describe('validateEnv', () => {
       AUTH_USER: 'operador',
       AUTH_PASSWORD: '',
       AUTH_SECRET: '',
+      ALLOWED_ORIGINS: [],
       ALARM_HYSTERESIS_PCT: 2,
       RETENTION_ENABLED: false,
       RETENTION_DAYS: 90,
@@ -103,6 +104,17 @@ describe('validateEnv', () => {
     );
     expect(() => validateEnv({ MQTT_URL: 'broker.local' })).toThrow(/não é uma URL válida/);
     expect(() => validateEnv({ MQTT_URL: 'http://broker.local' })).toThrow(/deve usar mqtt:\/\//);
+  });
+
+  it('ALLOWED_ORIGINS: lista de origens http(s), sem caminho', () => {
+    expect(
+      validateEnv({ ALLOWED_ORIGINS: ' https://painel.exemplo.com/ , http://10.0.0.5:3000' })
+        .ALLOWED_ORIGINS,
+    ).toEqual(['https://painel.exemplo.com', 'http://10.0.0.5:3000']);
+    expect(validateEnv({ ALLOWED_ORIGINS: '' }).ALLOWED_ORIGINS).toEqual([]);
+    expect(() => validateEnv({ ALLOWED_ORIGINS: 'painel.exemplo.com' })).toThrow(/ALLOWED_ORIGINS/);
+    expect(() => validateEnv({ ALLOWED_ORIGINS: 'https://a.com/painel' })).toThrow(/sem caminho/);
+    expect(() => validateEnv({ ALLOWED_ORIGINS: 'ftp://a.com' })).toThrow(/ALLOWED_ORIGINS/);
   });
 
   it('lista todos os erros de uma vez', () => {

@@ -4,11 +4,11 @@ import {
   apiFetch,
   authStatus,
   can,
-  clearSession,
+  ensureStreamCookie,
   getUser,
+  logout as logoutSession,
   requireAuth,
   setRole,
-  withToken,
 } from './auth.js';
 import { initConfig } from './config.js';
 import {
@@ -82,11 +82,12 @@ function applyPermissions() {
 }
 
 /**
- * Tempo real por SSE (/api/dashboard/stream). O navegador reconecta sozinho;
+ * Tempo real por SSE (/api/dashboard/stream), autenticado pelo cookie HttpOnly
+ * gravado no login. O navegador reconecta sozinho;
  * se a conexão cair por token expirado, a consulta a /api/auth/me leva ao login.
  */
 function connectStream() {
-  const es = new EventSource(withToken('/api/dashboard/stream'));
+  const es = new EventSource('/api/dashboard/stream');
   es.onopen = () => setConnection(true, 'Tempo real conectado');
   es.onerror = () => {
     setConnection(false, 'Reconectando…');
@@ -122,7 +123,7 @@ async function bootstrap() {
     const logout = document.getElementById('logout-btn');
     logout.hidden = false;
     logout.onclick = () => {
-      clearSession();
+      logoutSession();
       goTo('/login.html');
     };
   }
@@ -151,6 +152,8 @@ async function bootstrap() {
   initAlarmHistory();
   await initDashboard();
   route();
+  // O stream se autentica pelo cookie HttpOnly; garante que ele existe.
+  if (enabled) await ensureStreamCookie();
   connectStream();
 }
 
