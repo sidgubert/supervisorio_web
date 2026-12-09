@@ -61,6 +61,8 @@ export interface Env {
   /** Retenção do histórico bruto (TimescaleDB). */
   RETENTION_ENABLED: boolean;
   RETENTION_DAYS: number;
+  /** Servidor MCP somente leitura em /api/mcp, para assistentes de IA. */
+  MCP_ENABLED: boolean;
 }
 
 export const OPCUA_SECURITY_MODES = ['none', 'sign', 'sign_and_encrypt'] as const;
@@ -219,6 +221,7 @@ export function validateEnv(raw: Raw): Env {
     ALARM_HYSTERESIS_PCT: num('ALARM_HYSTERESIS_PCT', 2, 0, 50),
     RETENTION_ENABLED: bool('RETENTION_ENABLED', false),
     RETENTION_DAYS: int('RETENTION_DAYS', 90, MIN_RETENTION_DAYS, 36_500),
+    MCP_ENABLED: bool('MCP_ENABLED', false),
   };
 
   // Com a autenticação ligada, recusa subir com segredo fraco. AUTH_PASSWORD

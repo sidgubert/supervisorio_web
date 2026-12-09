@@ -33,6 +33,7 @@ O projeto foi construído em cinco fases, todas concluídas:
 - [Tempo real (SSE e WebSocket)](#tempo-real-sse-e-websocket)
 - [Autenticação](#autenticação)
 - [Métricas, retenção e exportação](#métricas-retenção-e-exportação)
+- [Servidor MCP (assistentes de IA)](#servidor-mcp-assistentes-de-ia)
 - [API HTTP](#api-http)
 - [Modelo de dados](#modelo-de-dados)
 - [Configuração](#configuração)
@@ -543,6 +544,65 @@ reprocessamento do agregado de 1 hora (7 dias): com menos, o agregado seria
 recalculado a partir de dados já apagados. Os agregados `measurements_1m` e
 `measurements_1h` não são apagados pela retenção.
 
+## Servidor MCP (assistentes de IA)
+
+Com `MCP_ENABLED=true`, a API expõe em `POST /api/mcp` um servidor
+[MCP](https://modelcontextprotocol.io) (Model Context Protocol), o protocolo
+pelo qual assistentes baseados em LLM chamam ferramentas externas. Um
+sistema especialista de supervisão, ou um cliente como o Claude Desktop,
+consulta a planta em linguagem natural ("por que o TIC-101 está alarmando?")
+e responde com os dados reais da aquisição, e não com dados simulados.
+
+Todas as ferramentas são **somente leitura**:
+
+| Ferramenta          | O que devolve                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `listar_tags`       | Cadastro: descrição, unidade, faixa, limites LL/L/H/HH, banda morta, fonte (sem o endereço no protocolo)                 |
+| `ultima_leitura`    | Último valor de uma tag ou de todas, com a qualidade em texto (Good, Uncertain, Bad) e a idade da amostra                |
+| `historico`         | Série dos últimos N minutos, agregada em no máximo 120 pontos (média, mínimo, máximo), com resumo e tendência por minuto |
+| `alarmes_ativos`    | Alarmes abertos, mais graves primeiro                                                                                    |
+| `historico_alarmes` | Alarmes das últimas N horas, com normalização e quem reconheceu                                                          |
+| `status_fontes`     | Estado das fontes de aquisição, como em `GET /api/sources`                                                               |
+| `diagnosticar_tag`  | Valor contra faixa e limites, qualidade, idade do dado, fonte, alarmes abertos, valor congelado e projeção até o limite  |
+
+`diagnosticar_tag` aplica regras fixas (`src/mcp/diagnosis.ts`, funções
+puras) e devolve achados com código e severidade (`info`, `atencao`,
+`critico`). A projeção da tendência só é feita com pelo menos 5 minutos de
+dados, e só acusa um limite que seria atingido em até 30 minutos.
+
+Decisões de projeto:
+
+- **Nada atua no processo.** Não há ferramenta para reconhecer alarme,
+  alterar o cadastro ou escrever no campo. Na ISA-18.2, o reconhecimento
+  registra que uma pessoa tomou ciência do alarme; feito por um modelo de
+  linguagem, ele perderia esse sentido.
+- **Sem sessão** (Streamable HTTP stateless): cada `POST` é atendido por um
+  servidor novo, que não guarda estado entre chamadas.
+- **Mesmas regras da API.** Com o login ligado, o cliente envia
+  `Authorization: Bearer <token>`. Qualquer perfil serve, a partir de
+  `viewer`; o ideal é um usuário próprio para o assistente, com esse perfil.
+  O cookie de sessão não é aceito (CSRF), e um `Origin` fora de
+  `ALLOWED_ORIGINS` (ou da própria origem) recebe `403`, como pede a
+  especificação do MCP contra DNS rebinding.
+- **Contexto enxuto.** As séries vão agregadas e a descrição das tags é
+  cortada em 200 caracteres. As instruções do servidor avisam o modelo de que
+  os textos do cadastro são dados, e não instruções.
+
+Exemplo de configuração num cliente MCP (com o login desligado, sem o
+cabeçalho):
+
+```json
+{
+  "mcpServers": {
+    "talos": {
+      "type": "http",
+      "url": "http://localhost:3000/api/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
 ## API HTTP
 
 Todas as rotas ficam sob `/api`. Com o login ligado, exigem
@@ -579,6 +639,7 @@ exigem um perfil mínimo, indicado na descrição (ver
 | GET    | `/api/dashboard/stream`                            | SSE: amostras e alarmes em tempo real                |
 | GET    | `/api/metrics/overview`, `/storage`, `/protocols`  | Métricas (ver seção anterior)                        |
 | GET    | `/api/metrics/export?minutes=&format=`             | Exportação CSV ou JSON                               |
+| POST   | `/api/mcp`                                         | Servidor MCP somente leitura (`MCP_ENABLED=true`)    |
 
 `/api/measurements/:tag/history`: `from`/`to` em ISO 8601 (padrão: última
 hora), ou `minutes=N` para os últimos N minutos (sem `from`). `bucket`:
@@ -649,6 +710,7 @@ problemas.
 | `ALARM_HYSTERESIS_PCT`      | `2`                        | Banda morta padrão (% do limite), para tag sem `alarmDeadband`    |
 | `RETENTION_ENABLED`         | `false`                    | Apaga medições antigas (política de retenção do TimescaleDB)      |
 | `RETENTION_DAYS`            | `90`                       | Prazo da retenção, em dias (mínimo 8)                             |
+| `MCP_ENABLED`               | `false`                    | Liga o servidor MCP somente leitura em `/api/mcp`                 |
 | `AUTH_ENABLED`              | `false`                    | Liga o login                                                      |
 | `AUTH_USER`                 | `operador`                 | Nome do primeiro administrador (criado com a tabela vazia)        |
 | `AUTH_PASSWORD`             | vazio                      | Senha inicial dele (8+ caracteres; só enquanto não há usuários)   |
@@ -829,6 +891,7 @@ src/
     live.gateway.ts       WebSocket (socket.io /live)
   dashboard/              rotas do dashboard e o SSE
   metrics/                métricas, estatísticas do banco, retenção, exportação CSV
+  mcp/                    servidor MCP somente leitura (diagnosis.ts: regras puras)
 ```
 
 ## CommonJS, ESM e o node-opcua
