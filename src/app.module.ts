@@ -10,6 +10,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { Env, validateEnv } from './config/env.validation';
 import { buildDataSourceOptions } from './database/typeorm.config';
 import { IngestionModule } from './ingestion/ingestion.module';
+import { McpModule } from './mcp/mcp.module';
 import { MeasurementsModule } from './measurements/measurements.module';
 import { MetricsModule } from './metrics/metrics.module';
 import { RealtimeModule } from './realtime/realtime.module';
@@ -56,6 +57,7 @@ import { UsersModule } from './users/users.module';
     RealtimeModule,
     DashboardModule,
     MetricsModule,
+    McpModule,
     SimulatorModule,
     MqttModule,
     ModbusModule,

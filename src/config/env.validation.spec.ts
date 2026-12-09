@@ -41,6 +41,7 @@ describe('validateEnv', () => {
       ALARM_HYSTERESIS_PCT: 2,
       RETENTION_ENABLED: false,
       RETENTION_DAYS: 90,
+      MCP_ENABLED: false,
     });
   });
 
