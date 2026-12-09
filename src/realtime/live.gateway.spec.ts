@@ -12,6 +12,7 @@ import { TagsService } from '../tags/tags.service';
 import { UsersService } from '../users/users.service';
 import { LiveFeedService } from './live-feed.service';
 import { LiveGateway, SubscribeAck } from './live.gateway';
+import { isAllowedOrigin, OriginCheckedIoAdapter } from './origin-io.adapter';
 
 /**
  * Sobe o gateway com socket.io de verdade (servidor numa porta livre e
@@ -30,7 +31,13 @@ const sample = (tag: string, value: number): Sample => ({
   receivedAt: new Date(),
 });
 
-async function startApp(env: { flushMs: number; maxPerTag?: number; auth?: boolean }) {
+async function startApp(env: {
+  flushMs: number;
+  maxPerTag?: number;
+  auth?: boolean;
+  /** Liga o adaptador que confere a origem (como em main.ts), com esta lista. */
+  origins?: string[];
+}) {
   const feed = new Subject<Sample[]>();
   const alarmFeed = new Subject<AlarmEvent>();
   const values: Record<string, unknown> = {
@@ -73,6 +80,7 @@ async function startApp(env: { flushMs: number; maxPerTag?: number; auth?: boole
     ],
   }).compile();
   const app = moduleRef.createNestApplication({ logger: false });
+  if (env.origins) app.useWebSocketAdapter(new OriginCheckedIoAdapter(app, env.origins));
   await app.listen(0);
   const url = (await app.getUrl()).replace('[::1]', 'localhost');
   return { app, url, feed, alarmFeed, metrics, auth: moduleRef.get(AuthService) };
@@ -310,5 +318,114 @@ describe('LiveGateway com autenticação', () => {
   it('aceita conexão com token válido', async () => {
     const { token } = await ctx.auth.login('op', 'senha');
     expect(await connects({ token })).toBe(true);
+  });
+});
+
+describe('isAllowedOrigin', () => {
+  it('lista vazia: só a mesma origem da API (host igual ao Host)', () => {
+    expect(isAllowedOrigin('http://localhost:3000', 'localhost:3000', [])).toBe(true);
+    expect(isAllowedOrigin('https://TALOS.local', 'talos.local', [])).toBe(true);
+    expect(isAllowedOrigin('http://localhost:3001', 'localhost:3000', [])).toBe(false);
+    expect(isAllowedOrigin('https://malicioso.com', 'localhost:3000', [])).toBe(false);
+    expect(isAllowedOrigin('http://localhost:3000', undefined, [])).toBe(false);
+  });
+
+  it('com lista, só as origens listadas (o Host não importa)', () => {
+    const allowed = ['https://painel.exemplo.com'];
+    expect(isAllowedOrigin('https://painel.exemplo.com', 'api:3000', allowed)).toBe(true);
+    expect(isAllowedOrigin('HTTPS://Painel.Exemplo.com:443', 'api:3000', allowed)).toBe(true);
+    expect(isAllowedOrigin('http://painel.exemplo.com', 'api:3000', allowed)).toBe(false);
+    expect(isAllowedOrigin('http://api:3000', 'api:3000', allowed)).toBe(false);
+  });
+
+  it('Origin "null" ou inválida é recusada; sem Origin (fora do navegador) passa', () => {
+    expect(isAllowedOrigin('null', 'localhost:3000', [])).toBe(false);
+    expect(isAllowedOrigin('lixo', 'localhost:3000', ['lixo'])).toBe(false);
+    expect(isAllowedOrigin(undefined, 'localhost:3000', [])).toBe(true);
+  });
+});
+
+describe('LiveGateway: origem da conexão', () => {
+  const socks: Socket[] = [];
+
+  afterEach(() => {
+    while (socks.length) socks.pop()!.disconnect();
+  });
+
+  /** true se o handshake é aceito; false se o servidor o recusa. */
+  function connects(url: string, origin?: string): Promise<boolean> {
+    const socket = io(`${url}/live`, {
+      transports: ['websocket'],
+      forceNew: true,
+      reconnection: false,
+      extraHeaders: origin ? { origin } : {},
+    });
+    socks.push(socket);
+    return new Promise<boolean>((resolve) => {
+      socket.once('connect', () => resolve(true));
+      socket.once('connect_error', () => resolve(false));
+    });
+  }
+
+  describe('sem ALLOWED_ORIGINS (padrão: a própria origem)', () => {
+    let ctx: Awaited<ReturnType<typeof startApp>>;
+
+    beforeAll(async () => {
+      Logger.overrideLogger(false);
+      ctx = await startApp({ flushMs: 0, origins: [] });
+    });
+
+    afterAll(async () => {
+      while (socks.length) socks.pop()!.disconnect();
+      await ctx.app.close();
+    });
+
+    it('recusa uma página de outro site', async () => {
+      expect(await connects(ctx.url, 'https://malicioso.com')).toBe(false);
+      expect(await connects(ctx.url, 'null')).toBe(false);
+    });
+
+    it('aceita a própria origem e clientes sem Origin', async () => {
+      expect(await connects(ctx.url, ctx.url)).toBe(true);
+      expect(await connects(ctx.url)).toBe(true);
+    });
+
+    it('recusa antes de o cliente receber qualquer evento', async () => {
+      ctx.metrics.wsConnected.mockClear();
+      const got: unknown[] = [];
+      const socket = io(`${ctx.url}/live`, {
+        transports: ['websocket'],
+        forceNew: true,
+        reconnection: false,
+        extraHeaders: { origin: 'https://malicioso.com' },
+      });
+      socks.push(socket);
+      socket.onAny((...args) => got.push(args));
+      await new Promise((resolve) => socket.once('connect_error', resolve));
+      ctx.feed.next([sample('A', 1)]);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(got).toEqual([]);
+      expect(ctx.metrics.wsConnected).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('com ALLOWED_ORIGINS', () => {
+    let ctx: Awaited<ReturnType<typeof startApp>>;
+
+    beforeAll(async () => {
+      Logger.overrideLogger(false);
+      ctx = await startApp({ flushMs: 0, origins: ['https://painel.exemplo.com'] });
+    });
+
+    afterAll(async () => {
+      while (socks.length) socks.pop()!.disconnect();
+      await ctx.app.close();
+    });
+
+    it('aceita só as origens da lista', async () => {
+      expect(await connects(ctx.url, 'https://painel.exemplo.com')).toBe(true);
+      expect(await connects(ctx.url, ctx.url)).toBe(false);
+      expect(await connects(ctx.url, 'https://malicioso.com')).toBe(false);
+    });
   });
 });

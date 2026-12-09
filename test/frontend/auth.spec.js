@@ -59,15 +59,28 @@ describe('apiFetch', () => {
   });
 });
 
-describe('withToken (EventSource não envia cabeçalhos)', () => {
-  it('acrescenta o token à URL, codificado', () => {
-    auth.setSession('a+b/c', 'operador');
-    expect(auth.withToken('/api/dashboard/stream')).toBe('/api/dashboard/stream?token=a%2Bb%2Fc');
-    expect(auth.withToken('/x?y=1')).toBe('/x?y=1&token=a%2Bb%2Fc');
+describe('cookie do stream (EventSource não envia cabeçalhos)', () => {
+  it('ensureStreamCookie pede à API o cookie, com o token no cabeçalho', async () => {
+    auth.setSession('tok', 'operador');
+    const api = mockApi({ 'POST /api/auth/session': response(null, 204) });
+    await auth.ensureStreamCookie();
+    const [req] = requestsTo(api, 'POST', '/api/auth/session');
+    expect(req.headers.Authorization).toBe('Bearer tok');
+    expect(req.url).not.toContain('tok');
   });
 
-  it('sem sessão, devolve a URL como está', () => {
-    expect(auth.withToken('/api/dashboard/stream')).toBe('/api/dashboard/stream');
+  it('sem sessão, não chama a API', async () => {
+    const api = mockApi({});
+    await auth.ensureStreamCookie();
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it('logout esquece o token e pede à API que apague o cookie', () => {
+    auth.setSession('tok', 'operador');
+    const api = mockApi({ 'POST /api/auth/logout': response(null, 204) });
+    auth.logout();
+    expect(auth.getToken()).toBeNull();
+    expect(requestsTo(api, 'POST', '/api/auth/logout')).toHaveLength(1);
   });
 });
 

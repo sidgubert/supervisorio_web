@@ -397,7 +397,7 @@ Há dois canais, com o mesmo conteúdo:
 ### SSE
 
 ```js
-const es = new EventSource('/api/dashboard/stream'); // com login: ?token=...
+const es = new EventSource('/api/dashboard/stream'); // com login: cookie do POST /api/auth/login
 es.onmessage = (e) => {
   const msg = JSON.parse(e.data);
   // { type: 'sample', tag, value, quality, source, time }
@@ -433,6 +433,14 @@ socket.on('alarm', ({ type, alarm }) => {
 });
 ```
 
+A checagem de CORS do navegador não vale para WebSocket, então a API confere o
+cabeçalho `Origin` no handshake (`OriginCheckedIoAdapter`): uma página de outro
+site não consegue abrir o `/live`, mesmo com o login desligado. Por padrão só
+a própria origem da API é aceita; se o painel vier de outro endereço, ou de um
+proxy que reescreve o cabeçalho `Host`, liste as origens em `ALLOWED_ORIGINS`
+(ex: `https://painel.exemplo.com,http://10.0.0.5:3000`). Clientes fora do
+navegador, como scripts Node, não enviam `Origin` e não são afetados.
+
 Nos dois canais, as amostras de cada tag saem agrupadas (`LiveFeedService`):
 um lote por tag a cada `LIVE_FLUSH_MS` (padrão 200 ms; 0 = imediato), com no
 máximo `LIVE_MAX_SAMPLES_PER_TAG` amostras (as mais recentes). Assim uma fonte
@@ -456,10 +464,17 @@ Sem senha, ou com segredo curto ou igual ao do exemplo, a API não sobe.
 
 - `POST /api/auth/login` com `{"username": ..., "password": ...}` devolve
   `{ token, user }`. O token vale 24 h e vai no cabeçalho
-  `Authorization: Bearer <token>`; no SSE, que não aceita cabeçalhos, vai em
-  `?token=` (aceito só nessa rota); no socket.io, em `auth: { token }`.
+  `Authorization: Bearer <token>`; no socket.io, em `auth: { token }`.
+- O SSE do navegador não envia cabeçalhos, então o login (e a troca de
+  senha) também gravam o token no cookie `talos_token`, `HttpOnly`,
+  `SameSite=Strict`, `Path=/api` (e `Secure` sob HTTPS). O cookie só é aceito
+  em `GET /api/dashboard/stream`; o token nunca vai na URL, onde ficaria no
+  histórico do navegador e em logs de proxy. `POST /api/auth/session` regrava
+  o cookie a partir do cabeçalho `Authorization` (o painel chama ao abrir) e
+  `POST /api/auth/logout` apaga o cookie. Fora do navegador, o stream aceita
+  o cabeçalho `Authorization` normalmente.
 - Sem token válido, a API responde `401`. Ficam abertos só
-  `GET /api/health`, `GET /api/auth/status` e o login. Os arquivos do
+  `GET /api/health`, `GET /api/auth/status`, o login e o logout. Os arquivos do
   dashboard carregam sem token, mas a tela leva ao login antes de chamar a
   API.
 - Depois de 5 senhas erradas num minuto para o mesmo usuário, vindas do
@@ -638,6 +653,7 @@ problemas.
 | `AUTH_USER`                 | `operador`                 | Nome do primeiro administrador (criado com a tabela vazia)        |
 | `AUTH_PASSWORD`             | vazio                      | Senha inicial dele (8+ caracteres; só enquanto não há usuários)   |
 | `AUTH_SECRET`               | vazio                      | Segredo que assina os tokens (32+ caracteres aleatórios)          |
+| `ALLOWED_ORIGINS`           | vazio (a própria origem)   | Origens que podem abrir o socket.io pelo navegador (vírgula)      |
 | `SIM_ENABLED`               | `true`                     | Liga o simulador de senoides                                      |
 | `SIM_INTERVAL_MS`           | `1000`                     | Intervalo do simulador                                            |
 | `SIM_TAGS`                  | `4`                        | Tags do simulador (acima de 4, geradas para teste de carga)       |

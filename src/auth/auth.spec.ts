@@ -6,12 +6,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
+import type { Request, Response } from 'express';
 import { Env } from '../config/env.validation';
 import { Role } from '../users/role';
 import { UsersService } from '../users/users.service';
 import { AuthController, MAX_LOGIN_ATTEMPTS } from './auth.controller';
-import { AuthGuard, QUERY_TOKEN } from './auth.guard';
-import { ANONYMOUS, AuthService } from './auth.service';
+import { AuthGuard, COOKIE_TOKEN } from './auth.guard';
+import { ANONYMOUS, AuthService, readCookie, SESSION_COOKIE } from './auth.service';
 import { RolesGuard } from './roles.guard';
 
 const SECRET = 's'.repeat(40);
@@ -113,18 +114,36 @@ describe('AuthService', () => {
     expect(service(false).validateToken(undefined)).toEqual(ANONYMOUS);
   });
 
-  it('extrai o token do cabeçalho Bearer ou do ?token=', () => {
+  it('extrai o token do cabeçalho Bearer ou do cookie', () => {
     expect(AuthService.extractToken('Bearer abc', undefined)).toBe('abc');
-    expect(AuthService.extractToken(undefined, 'xyz')).toBe('xyz');
-    expect(AuthService.extractToken('Basic abc', 'xyz')).toBe('xyz');
-    expect(AuthService.extractToken(undefined, ['a'])).toBeUndefined();
+    expect(AuthService.extractToken('Bearer abc', 'talos_token=xyz')).toBe('abc');
+    expect(AuthService.extractToken(undefined, 'a=1; talos_token=xyz; b=2')).toBe('xyz');
+    expect(AuthService.extractToken('Basic abc', 'talos_token=xyz')).toBe('xyz');
+    expect(AuthService.extractToken(undefined, 'outro_talos_token=xyz')).toBeUndefined();
+    expect(AuthService.extractToken(undefined, 'talos_token=')).toBeUndefined();
+    expect(AuthService.extractToken(undefined, ['talos_token=xyz'])).toBeUndefined();
+    expect(AuthService.extractToken(undefined)).toBeUndefined();
+  });
+
+  it('lê um cookie pelo nome exato', () => {
+    expect(readCookie('a=1;b=2', 'b')).toBe('2');
+    expect(readCookie(' b = 2 ', 'b')).toBe('2');
+    expect(readCookie('ab=1', 'b')).toBeUndefined();
+    expect(readCookie('sem-igual', 'sem-igual')).toBeUndefined();
+  });
+
+  it('o cookie da sessão é HttpOnly, SameSite=Strict, preso a /api e dura 24 h', () => {
+    const c = AuthService.sessionCookie('tok', false);
+    expect(c).toBe(`${SESSION_COOKIE}=tok; Path=/api; Max-Age=86400; HttpOnly; SameSite=Strict`);
+    expect(AuthService.sessionCookie('tok', true)).toMatch(/; Secure$/);
+    expect(AuthService.clearSessionCookie(false)).toMatch(/^talos_token=; Path=\/api; Max-Age=0;/);
   });
 });
 
 describe('AuthGuard', () => {
-  function context(req: object, isPublic = false, queryToken = false) {
+  function context(req: object, isPublic = false, cookieToken = false) {
     const reflector = {
-      getAllAndOverride: (key: string) => (key === QUERY_TOKEN ? queryToken : isPublic),
+      getAllAndOverride: (key: string) => (key === COOKIE_TOKEN ? cookieToken : isPublic),
     } as unknown as Reflector;
     const ctx = {
       getType: () => 'http',
@@ -135,7 +154,7 @@ describe('AuthGuard', () => {
     return { reflector, ctx };
   }
 
-  it('com a autenticação ligada, exige token válido (cabeçalho ou query)', async () => {
+  it('com a autenticação ligada, exige token válido (cabeçalho ou cookie)', async () => {
     const auth = service();
     const { token } = await auth.login('operador', 'senha-forte');
 
@@ -144,11 +163,18 @@ describe('AuthGuard', () => {
     expect(new AuthGuard(auth, a.reflector).canActivate(a.ctx)).toBe(true);
     expect(ok.user).toEqual({ username: 'operador', role: 'operator' });
 
-    // ?token= só vale nas rotas marcadas com @AllowQueryToken() (o stream SSE).
-    const viaQuery = context({ headers: {}, query: { token } }, false, true);
-    expect(new AuthGuard(auth, viaQuery.reflector).canActivate(viaQuery.ctx)).toBe(true);
-    const other = context({ headers: {}, query: { token } });
+    // O cookie só vale nas rotas marcadas com @AllowCookieToken() (o stream SSE).
+    const cookie = `${SESSION_COOKIE}=${token}`;
+    const viaCookie = context({ headers: { cookie } }, false, true);
+    expect(new AuthGuard(auth, viaCookie.reflector).canActivate(viaCookie.ctx)).toBe(true);
+    const other = context({ headers: { cookie } });
     expect(() => new AuthGuard(auth, other.reflector).canActivate(other.ctx)).toThrow(
+      UnauthorizedException,
+    );
+
+    // O token na URL não vale mais em rota nenhuma.
+    const viaQuery = context({ headers: {}, query: { token } }, false, true);
+    expect(() => new AuthGuard(auth, viaQuery.reflector).canActivate(viaQuery.ctx)).toThrow(
       UnauthorizedException,
     );
 
@@ -206,6 +232,22 @@ describe('RolesGuard', () => {
   });
 });
 
+/** Requisição e resposta Express mínimas: guardam o Set-Cookie gravado. */
+function http(secure = false) {
+  const headers: Record<string, string> = {};
+  const req = { secure, headers: {} as Record<string, string> } as unknown as Request;
+  const res = {
+    setHeader: (k: string, v: string) => (headers[k.toLowerCase()] = v),
+  } as unknown as Response;
+  return [req, res, headers] as const;
+}
+
+/** Só a requisição e a resposta, para os testes que não olham o cookie. */
+function reqRes() {
+  const [req, res] = http();
+  return [req, res] as const;
+}
+
 describe('AuthController', () => {
   const controller = (enabled = true) => {
     const users = fakeUsers();
@@ -217,28 +259,32 @@ describe('AuthController', () => {
     const wrong = { username: 'operador', password: 'errada' };
     const right = { username: 'operador', password: 'senha-forte' };
     for (let i = 0; i < MAX_LOGIN_ATTEMPTS; i++) {
-      await expect(c.login(wrong, '10.0.0.1')).rejects.toThrow(UnauthorizedException);
+      await expect(c.login(wrong, '10.0.0.1', ...reqRes())).rejects.toThrow(UnauthorizedException);
     }
-    const blocked = await c.login(right, '10.0.0.1').catch((e: HttpException) => e);
+    const blocked = await c.login(right, '10.0.0.1', ...reqRes()).catch((e: HttpException) => e);
     expect((blocked as HttpException).getStatus()).toBe(429);
     // Outro IP não é afetado.
-    expect((await c.login(right, '10.0.0.2')).token).toBeTruthy();
+    expect((await c.login(right, '10.0.0.2', ...reqRes())).token).toBeTruthy();
   });
 
   it('os erros de um usuário não bloqueiam outro no mesmo IP (proxy, Docker)', async () => {
     const users = fakeUsers({ operador: 'operator', ana: 'viewer' });
     const c = new AuthController(service(true, SECRET, users), users);
     for (let i = 0; i < MAX_LOGIN_ATTEMPTS + 2; i++) {
-      await c.login({ username: 'operador', password: 'errada' }, 'ip').catch(() => undefined);
+      await c
+        .login({ username: 'operador', password: 'errada' }, 'ip', ...reqRes())
+        .catch(() => undefined);
     }
-    expect((await c.login({ username: 'ana', password: 'senha-forte' }, 'ip')).token).toBeTruthy();
+    expect(
+      (await c.login({ username: 'ana', password: 'senha-forte' }, 'ip', ...reqRes())).token,
+    ).toBeTruthy();
   });
 
   it('logins certos não contam como tentativa', async () => {
     const c = controller();
     for (let i = 0; i < MAX_LOGIN_ATTEMPTS * 2; i++) {
       expect(
-        (await c.login({ username: 'operador', password: 'senha-forte' }, 'ip')).token,
+        (await c.login({ username: 'operador', password: 'senha-forte' }, 'ip', ...reqRes())).token,
       ).toBeTruthy();
     }
   });
@@ -247,13 +293,78 @@ describe('AuthController', () => {
     jest.useFakeTimers({ now: 0 });
     const c = controller();
     for (let i = 0; i <= MAX_LOGIN_ATTEMPTS; i++) {
-      await c.login({ username: 'x', password: 'y' }, 'ip').catch(() => undefined);
+      await c.login({ username: 'x', password: 'y' }, 'ip', ...reqRes()).catch(() => undefined);
     }
     jest.setSystemTime(61_000);
     expect(
-      (await c.login({ username: 'operador', password: 'senha-forte' }, 'ip')).token,
+      (await c.login({ username: 'operador', password: 'senha-forte' }, 'ip', ...reqRes())).token,
     ).toBeTruthy();
     jest.useRealTimers();
+  });
+
+  it('o login grava o token no cookie HttpOnly do stream', async () => {
+    const [req, res, headers] = http();
+    const { token } = await controller().login(
+      { username: 'operador', password: 'senha-forte' },
+      'ip',
+      req,
+      res,
+    );
+    expect(headers['set-cookie']).toBe(AuthService.sessionCookie(token, false));
+    expect(headers['set-cookie']).toContain('HttpOnly');
+  });
+
+  it('sob HTTPS o cookie é Secure; com a autenticação desligada, não há cookie', async () => {
+    const [req, res, headers] = http(true);
+    await controller().login({ username: 'operador', password: 'senha-forte' }, 'ip', req, res);
+    expect(headers['set-cookie']).toMatch(/; Secure$/);
+
+    const [req2, res2, headers2] = http();
+    await controller(false).login(
+      { username: 'operador', password: 'senha-forte' },
+      'ip',
+      req2,
+      res2,
+    );
+    expect(headers2['set-cookie']).toBeUndefined();
+  });
+
+  it('login recusado não grava cookie', async () => {
+    const [req, res, headers] = http();
+    await controller()
+      .login({ username: 'operador', password: 'errada' }, 'ip', req, res)
+      .catch(() => undefined);
+    expect(headers['set-cookie']).toBeUndefined();
+  });
+
+  it('session regrava o cookie a partir do cabeçalho Authorization; logout apaga', () => {
+    const c = controller();
+    const [req, res, headers] = http();
+    req.headers.authorization = 'Bearer abc.def';
+    c.session(req, res);
+    expect(headers['set-cookie']).toBe(AuthService.sessionCookie('abc.def', false));
+
+    // Só o cabeçalho conta: um cookie não se renova sozinho.
+    const [req2, res2, headers2] = http();
+    req2.headers.cookie = 'talos_token=abc.def';
+    c.session(req2, res2);
+    expect(headers2['set-cookie']).toBeUndefined();
+
+    const [req3, res3, headers3] = http();
+    c.logout(req3, res3);
+    expect(headers3['set-cookie']).toBe(AuthService.clearSessionCookie(false));
+  });
+
+  it('a troca de senha grava o novo token no cookie', async () => {
+    const [req, res, headers] = http();
+    const { token } = await controller().changePassword(
+      { current: 'senha-forte', password: 'nova-senha-1' },
+      'ip',
+      req,
+      res,
+      { username: 'operador', role: 'operator' },
+    );
+    expect(headers['set-cookie']).toBe(AuthService.sessionCookie(token, false));
   });
 
   it('status informa se a autenticação está ligada', () => {

@@ -12,23 +12,23 @@ import { IS_PUBLIC } from './public.decorator';
 
 interface AuthRequest {
   headers: Record<string, unknown>;
-  query?: Record<string, unknown>;
   user?: AuthUser;
 }
 
-export const QUERY_TOKEN = 'queryToken';
+export const COOKIE_TOKEN = 'cookieToken';
 
 /**
- * Rota que também aceita o token em ?token= (o EventSource do SSE não envia
- * cabeçalhos). Só onde for preciso: um token na URL acaba em históricos e
- * logs de proxy.
+ * Rota que também aceita o token no cookie HttpOnly (o EventSource do SSE não
+ * envia cabeçalhos). Só em rotas GET de leitura: nas demais, aceitar um
+ * cookie abriria espaço para requisições forjadas por outro site (CSRF).
  */
-export const AllowQueryToken = () => SetMetadata(QUERY_TOKEN, true);
+export const AllowCookieToken = () => SetMetadata(COOKIE_TOKEN, true);
 
 /**
  * Guard global (APP_GUARD): com AUTH_ENABLED=true, toda rota da API exige um
  * token válido, exceto as marcadas com @Public(). O token vem no cabeçalho
- * Authorization: Bearer ou, nas rotas com @AllowQueryToken(), em ?token=.
+ * Authorization: Bearer ou, nas rotas com @AllowCookieToken(), no cookie
+ * SESSION_COOKIE. O token nunca é aceito na URL.
  * Com a autenticação desligada, a requisição segue como anônima.
  */
 @Injectable()
@@ -46,10 +46,10 @@ export class AuthGuard implements CanActivate {
       context.getClass(),
     ]);
     const targets = [context.getHandler(), context.getClass()];
-    const viaQuery = this.reflector.getAllAndOverride<boolean>(QUERY_TOKEN, targets);
+    const viaCookie = this.reflector.getAllAndOverride<boolean>(COOKIE_TOKEN, targets);
     const token = AuthService.extractToken(
       req.headers.authorization,
-      viaQuery ? req.query?.token : undefined,
+      viaCookie ? req.headers.cookie : undefined,
     );
     const user = this.auth.validateToken(token);
     if (user) {
