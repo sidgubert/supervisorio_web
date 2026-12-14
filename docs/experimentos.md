@@ -20,7 +20,7 @@ npm run build
 npm run bench:insert -- --rows=10000 --runs=3
 npm run bench:alarms -- --limit=140 --sample-ms=100
 
-# Carga: N tags a cada X ms; depois de 2,5 min, as métricas
+# Carga: N tags a cada X ms; depois de 90 s, as métricas
 SIM_TAGS=1000 SIM_INTERVAL_MS=100 node dist/main.js &
 curl localhost:3092/api/metrics/overview
 
@@ -101,13 +101,52 @@ Até 5 mil amostras/s, tudo o que foi gerado foi gravado. Acima disso, a vazão 
 
 A correção manteve o tamanho máximo de cada INSERT, mas, havendo acúmulo, o ciclo grava lotes seguidos até esvaziar o que havia no seu início.
 
-A correção foi validada pelos testes automatizados do buffer: com acúmulo, ele grava lotes seguidos de até 10 mil amostras, na ordem de chegada, deixa para o ciclo seguinte o que chega durante a gravação e para na primeira falha do banco. A repetição deste experimento acima de 5 mil amostras/s com a correção ficou como próximo passo; espera-se que o teto passe a ser o do próprio banco, na ordem de 20 mil linhas/s nesta máquina (Seção 2).
+A correção foi validada pelos testes automatizados do buffer: com acúmulo, ele grava lotes seguidos de até 10 mil amostras, na ordem de chegada, deixa para o ciclo seguinte o que chega durante a gravação e para na primeira falha do banco.
+
+Em seguida, o experimento foi repetido acima de 5 mil amostras/s. Como a máquina da Tabela 1 não estava disponível, a nova medição foi feita em outro ambiente (Tabela 5), e a versão sem a correção foi medida de novo no mesmo ambiente, para que a comparação não dependa do hardware. As duas versões diferem apenas no buffer (`src/ingestion/ingestion-buffer.ts` antes e depois da correção); cada nível rodou 90 s com um banco novo, e as amostras descartadas e pendentes foram lidas do log do buffer.
+
+_Tabela 5 – Ambiente da nova medição de carga_
+
+| Item                | Configuração                                    |
+| ------------------- | ----------------------------------------------- |
+| Processador         | Intel Xeon @ 2,1 GHz (4 vCPUs, máquina virtual) |
+| Memória             | 15 GiB                                          |
+| Sistema operacional | Ubuntu 24.04 (Linux 6.18)                       |
+| Containers          | Docker 29.9                                     |
+| Banco               | TimescaleDB 2.27.1 (PostgreSQL 16)              |
+| API                 | Node.js 22.23, build de produção                |
+
+_Tabela 6 – Ingestão depois da correção do buffer_
+
+| Tags × intervalo | Oferecidas/s | Gravadas/s | Descartadas | Pendentes (máx.) | CPU da API |
+| ---------------- | ------------ | ---------- | ----------- | ---------------- | ---------- |
+| 4 × 1.000 ms     | 4            | 4          | 0           | 4                | 0,1%       |
+| 100 × 1.000 ms   | 100          | 100        | 0           | 100              | 0,2%       |
+| 1.000 × 1.000 ms | 1.000        | 1.000      | 0           | 1.000            | 0,8%       |
+| 5.000 × 1.000 ms | 5.000        | 5.000      | 0           | 5.000            | 3,6%       |
+| 1.000 × 100 ms   | 10.000       | 9.617      | 0           | 14.000           | 7,2%       |
+| 2.000 × 100 ms   | 20.000       | 19.567     | 0           | 38.000           | 12,8%      |
+| 3.000 × 100 ms   | 30.000       | 25.300     | 181.000     | 100.000          | 15,4%      |
+| 5.000 × 100 ms   | 50.000       | 24.500     | 2.140.000   | 100.000          | 15,0%      |
+
+_Tabela 7 – Mesmo ambiente, sem a correção (referência)_
+
+| Tags × intervalo | Oferecidas/s | Gravadas/s | Descartadas | CPU da API |
+| ---------------- | ------------ | ---------- | ----------- | ---------- |
+| 5.000 × 1.000 ms | 5.000        | 4.833      | 0           | 3,6%       |
+| 1.000 × 100 ms   | 10.000       | 4.833      | 355.000     | 5,0%       |
+| 2.000 × 100 ms   | 20.000       | 4.833      | 1.250.000   | 8,2%       |
+| 3.000 × 100 ms   | 30.000       | 5.000      | 2.147.000   | 9,1%       |
+
+Sem a correção, o teto de 5 mil amostras/s se repetiu neste ambiente, com descartes da mesma ordem dos da Tabela 4, o que confirma que ele vinha do buffer e não da máquina. Com a correção, tudo o que foi oferecido até 20 mil amostras/s foi gravado, sem nenhum descarte: o buffer chegou a acumular 38 mil amostras entre dois ciclos, bem abaixo do teto de 100 mil (`INGEST_BUFFER_MAX`). A 30 e a 50 mil amostras/s, a vazão estabilizou em cerca de 25 mil amostras/s, o mesmo valor que o banco sustentou com lotes de 1.000 a 10.000 linhas na Seção 2 (24.487 linhas/s), e o buffer voltou a descartar ao atingir o teto. O limite passou a ser o do banco, como se esperava: a API usou no máximo 15% de um núcleo, e o INSERT de 10 mil amostras levou cerca de 300 ms na mediana em todos os níveis.
+
+Duas ressalvas. A coluna "Gravadas/s" fica um pouco abaixo da oferecida mesmo sem descarte (9.617 de 10.000), porque a janela de 60 s do coletor não coincide com os ciclos de gravação de 2 s e o buffer ainda tinha amostras pendentes no momento da leitura; a contagem direta no banco dos últimos 60 s deu 9.700/s. E, como o ambiente tem 4 vCPUs em vez de 12 threads, os valores absolutos não devem ser comparados linha a linha com a Tabela 4; a comparação válida é entre as Tabelas 6 e 7.
 
 ## 4. Aquisição por Protocolo
 
 Com o simulador interno e os três protocolos ativos ao mesmo tempo, quatro tags cada, `npm run report:acquisition` calculou a latência de aquisição (`received_at − time`) de cada fonte nos últimos 4 minutos de uma execução de 5 minutos. O Modbus fez polling a cada 1 s e o OPC UA usou amostragem e publicação de 1 s; o simulador MQTT publicou a cada 1 s, com o horário da medição na mensagem.
 
-_Tabela 5 – Latência de aquisição por fonte (sem segurança no OPC UA)_
+_Tabela 8 – Latência de aquisição por fonte (sem segurança no OPC UA)_
 
 | Fonte      | Tags | Amostras | Média (ms) | p50 (ms) | p95 (ms) | Máx. (ms) |
 | ---------- | ---- | -------- | ---------- | -------- | -------- | --------- |
@@ -127,7 +166,7 @@ Com `OPCUA_SECURITY_MODE=sign_and_encrypt` (Basic256Sha256), a latência média 
 
 `npm run bench:sse` conecta ao SSE como um navegador e mede, para cada amostra, o tempo desde a medição até a chegada ao cliente, por 60 s, com o agrupamento padrão (`LIVE_FLUSH_MS=200`) e sem agrupamento (`LIVE_FLUSH_MS=0`), com as mesmas fontes da Seção 4.
 
-_Tabela 6 – Da medição ao navegador, com LIVE_FLUSH_MS = 200 ms_
+_Tabela 9 – Da medição ao navegador, com LIVE_FLUSH_MS = 200 ms_
 
 | Fonte      | Amostras | Média (ms) | p50 (ms) | p95 (ms) | Máx. (ms) |
 | ---------- | -------- | ---------- | -------- | -------- | --------- |
@@ -136,7 +175,7 @@ _Tabela 6 – Da medição ao navegador, com LIVE_FLUSH_MS = 200 ms_
 | Modbus TCP | 240      | 173,4      | 200      | 213      | 215       |
 | OPC UA     | 201      | 753,1      | 780      | 821      | 826       |
 
-_Tabela 7 – Da medição ao navegador, sem agrupamento (LIVE_FLUSH_MS = 0)_
+_Tabela 10 – Da medição ao navegador, sem agrupamento (LIVE_FLUSH_MS = 0)_
 
 | Fonte      | Amostras | Média (ms) | p50 (ms) | p95 (ms) | Máx. (ms) |
 | ---------- | -------- | ---------- | -------- | -------- | --------- |
@@ -151,7 +190,7 @@ Sem agrupamento, uma amostra do simulador ou do Modbus chegou ao navegador em 1 
 
 `npm run bench:alarms` passa 24 h do sinal de vazão FIC-301.PV (120 ± 25 m³/h, período de 45 s, ruído de ±1,5 m³/h) pelas mesmas regras do motor de alarmes, com limite alto em 140 m³/h e bandas mortas de 0 a 5% do limite. O sinal ultrapassa o limite uma vez por ciclo (1.920 ciclos), então o ideal é uma ativação por ciclo. Também são contados os episódios de chattering, que a ISA-18.2 define como três ou mais ativações do mesmo alarme em 60 s. O ruído determinístico torna o resultado exatamente reprodutível.
 
-_Tabela 8 – Ativações do alarme H = 140 m³/h, com uma amostra a cada 100 ms_
+_Tabela 11 – Ativações do alarme H = 140 m³/h, com uma amostra a cada 100 ms_
 
 | Banda morta | Banda (m³/h) | Ativações | Por ciclo | Chattering |
 | ----------- | ------------ | --------- | --------- | ---------- |
@@ -163,7 +202,7 @@ _Tabela 8 – Ativações do alarme H = 140 m³/h, com uma amostra a cada 100 ms
 
 Com amostragem de 100 ms, comum em CLPs e em varreduras Modbus rápidas, o sinal anda menos que a amplitude do ruído entre duas amostras. Sem banda morta, o alarme ativou 9.383 vezes (4,9 por ciclo), com 960 episódios de chattering em 24 h; com banda de 1%, ainda houve 752. A banda padrão de 2% (2,8 m³/h, pouco menos que a amplitude pico a pico do ruído, de 3 m³/h) eliminou o problema: uma ativação por ciclo e nenhum chattering.
 
-_Tabela 9 – Ativações do alarme H = 140 m³/h, com uma amostra por segundo_
+_Tabela 12 – Ativações do alarme H = 140 m³/h, com uma amostra por segundo_
 
 | Banda morta | Banda (m³/h) | Ativações | Por ciclo | Chattering |
 | ----------- | ------------ | --------- | --------- | ---------- |
@@ -179,7 +218,7 @@ Com uma amostra por segundo, o sinal anda mais entre duas amostras e o efeito é
 
 Com o simulador gerando 100 tags por segundo, o container do banco foi parado por 60 s e religado. Durante a queda, o buffer manteve as amostras e registrou 30 tentativas de gravação com falha (conexão recusada), chegando a 6.000 amostras pendentes; com o banco de volta, gravou 6.200 amostras num único ciclo. Em seguida, `npm run sim:verify` recalculou o valor esperado de cada amostra do período e procurou lacunas na sequência de cada tag:
 
-_Tabela 10 – Conferência das amostras após a queda do banco_
+_Tabela 13 – Conferência das amostras após a queda do banco_
 
 | Medida                             | Valor  |
 | ---------------------------------- | ------ |
@@ -196,7 +235,7 @@ Nenhum valor divergiu e não houve nenhuma lacuna: nenhuma amostra se perdeu nem
 
 Ao fim dos experimentos, a tabela `measurements` tinha 1.436.525 linhas, principalmente das tags geradas nos testes de carga. Os chunks foram comprimidos manualmente (`compress_chunk`), o que a política faria depois de 7 dias:
 
-_Tabela 11 – Compressão da hypertable measurements_
+_Tabela 14 – Compressão da hypertable measurements_
 
 | Medida                           | Valor     |
 | -------------------------------- | --------- |
@@ -211,7 +250,7 @@ A compressão colunar, com os dados agrupados por tag, reduziu o espaço em 90,1
 ## 9. Síntese
 
 - A gravação em lote foi 32 vezes mais rápida que a gravação linha a linha.
-- O buffer limitava a ingestão a 5 mil amostras/s, com descarte de amostras acima disso; a causa foi corrigida e validada por testes, e a nova medição sob carga ficou como próximo passo.
+- O buffer limitava a ingestão a 5 mil amostras/s, com descarte acima disso. Com a correção, a ingestão gravou 20 mil amostras/s sem perda e passou a ser limitada pelo banco, em cerca de 25 mil amostras/s.
 - A aquisição por MQTT levou poucos milissegundos; no OPC UA, a latência é a do intervalo de publicação, e a criptografia não a alterou de forma perceptível.
 - O tempo real entrega uma amostra ao navegador em 1 a 4 ms sem agrupamento, e em cerca de 200 ms com o agrupamento padrão.
 - A banda morta padrão de 2% eliminou o chattering em todos os cenários testados.

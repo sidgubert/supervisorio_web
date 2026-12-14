@@ -21,7 +21,7 @@ items:
     priority: HIGH
     complexity: medium
     estimated_hours: 6
-    status: READY
+    status: DONE
     created_at: '2026-11-15T12:00:00Z'
     tags: [bug, security, auth, sse]
     dependencies: []
@@ -38,7 +38,7 @@ items:
     priority: HIGH
     complexity: medium
     estimated_hours: 3
-    status: READY
+    status: DONE
     created_at: '2026-11-15T12:00:00Z'
     tags: [bug, security, websocket]
     dependencies: []
