@@ -772,6 +772,9 @@ docker compose --profile app up -d --build
 
 ### HTTPS
 
+Para implantar numa máquina limpa (login, broker com senha e HTTPS, só com
+Docker), siga [docs/implantacao.md](docs/implantacao.md).
+
 O perfil `https` põe um proxy reverso ([Caddy](https://caddyserver.com)) com
 TLS na frente da API em container. Ele repassa o painel, a API, o SSE e o
 WebSocket, e responde em `https://localhost` (ou no seu domínio):
