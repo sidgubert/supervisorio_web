@@ -21,18 +21,25 @@ services:
       timeout: 5s
       retries: 5
 
-  # Broker MQTT para a fonte MQTT (MQTT_ENABLED=true). Sem autenticação:
-  # apenas para desenvolvimento/laboratório (ver docker/mosquitto/mosquitto.conf).
+  # Broker MQTT para a fonte MQTT (MQTT_ENABLED=true). Com MQTT_USERNAME e
+  # MQTT_PASSWORD no .env, exige senha; sem eles, aceita anônimos só se a porta
+  # ficar nesta máquina (ver docker/mosquitto/entrypoint.sh).
   mosquitto:
     image: eclipse-mosquitto:2.1.2-alpine
     container_name: talos-mosquitto
     restart: unless-stopped
+    entrypoint: ['/bin/sh', '/mosquitto/entrypoint.sh']
+    environment:
+      MQTT_USERNAME: ${MQTT_USERNAME:-}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+      MQTT_BIND: ${MQTT_BIND:-127.0.0.1}
     ports:
       # Só nesta máquina por padrão. Para dispositivos da rede publicarem,
-      # defina MQTT_BIND=0.0.0.0 no .env (o broker não tem senha).
+      # defina MQTT_BIND=0.0.0.0 no .env (exige MQTT_USERNAME/MQTT_PASSWORD).
       - '${MQTT_BIND:-127.0.0.1}:1883:1883'
     volumes:
       - ./docker/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./docker/mosquitto/entrypoint.sh:/mosquitto/entrypoint.sh:ro
 
   # Opcional: cliente web para inspecionar o banco durante o desenvolvimento.
   # Suba com:  docker compose --profile tools up -d
@@ -127,6 +134,8 @@ services:
     command: ['node', '-r', 'ts-node/register/transpile-only', 'tools/mqtt-sim.ts']
     environment:
       MQTT_SIM_URL: mqtt://mosquitto:1883
+      MQTT_SIM_USERNAME: ${MQTT_USERNAME:-}
+      MQTT_SIM_PASSWORD: ${MQTT_PASSWORD:-}
     depends_on:
       mosquitto:
         condition: service_started

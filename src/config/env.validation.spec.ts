@@ -107,6 +107,12 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ MQTT_URL: 'http://broker.local' })).toThrow(/deve usar mqtt:\/\//);
   });
 
+  it('MQTT: senha exige usuário', () => {
+    expect(() => validateEnv({ MQTT_PASSWORD: 'segredo' })).toThrow(/MQTT_USERNAME/);
+    const ok = validateEnv({ MQTT_USERNAME: 'talos', MQTT_PASSWORD: 'segredo' });
+    expect(ok.MQTT_USERNAME).toBe('talos');
+  });
+
   it('ALLOWED_ORIGINS: lista de origens http(s), sem caminho', () => {
     expect(
       validateEnv({ ALLOWED_ORIGINS: ' https://painel.exemplo.com/ , http://10.0.0.5:3000' })

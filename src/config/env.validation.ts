@@ -235,6 +235,11 @@ export function validateEnv(raw: Raw): Env {
     }
   }
 
+  // O MQTT 3.1.1 não admite senha sem usuário; o broker recusaria a conexão.
+  if (env.MQTT_PASSWORD && !env.MQTT_USERNAME) {
+    errors.push('MQTT_PASSWORD definida sem MQTT_USERNAME: defina os dois');
+  }
+
   if (errors.length > 0) {
     throw new Error(`Variáveis de ambiente inválidas:\n  - ${errors.join('\n  - ')}`);
   }

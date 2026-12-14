@@ -208,8 +208,20 @@ milissegundos; sem ele, vale o instante de recebimento. `quality` (ou `q`) é
 o byte de qualidade (0–255). Payloads em outro formato são descartados, com
 aviso no log.
 
-Para testar com o broker do `docker compose` (sem autenticação: só para
-laboratório):
+O broker do `docker compose` (Mosquitto) segue o `.env`
+(`docker/mosquitto/entrypoint.sh`):
+
+- Com `MQTT_USERNAME` e `MQTT_PASSWORD` preenchidos, cria esse usuário no
+  arquivo de senhas e recusa conexões anônimas. A API, o simulador MQTT
+  (`npm run sim:mqtt` e o perfil `simulators`) usam as mesmas credenciais.
+- Sem senha, aceita conexões anônimas, mas só enquanto a porta 1883 fica
+  nesta máquina (`MQTT_BIND=127.0.0.1`, o padrão). Com `MQTT_BIND=0.0.0.0`
+  e sem senha, o broker não sobe e explica o motivo no log
+  (`docker logs talos-mosquitto`).
+- O broker não tem TLS: fora da rede local, use `mqtts://` num broker com
+  certificado, ou uma VPN.
+
+Para testar (sem as opções `-u`/`-P` se o broker estiver sem senha):
 
 ```bash
 # cadastra uma tag MQTT
@@ -217,9 +229,10 @@ curl -X POST localhost:3000/api/tags -H 'Content-Type: application/json' \
   -d '{"tag":"TT-900.PV","unit":"C","source":"mqtt","address":"lab/tt900"}'
 
 # publica valores
-docker exec talos-mosquitto mosquitto_pub -t lab/tt900 -q 1 -m 21.5
-docker exec talos-mosquitto mosquitto_pub -t lab/tt900 -q 1 \
-  -m '{"value": 22, "quality": 192}'
+docker exec talos-mosquitto mosquitto_pub -u talos -P "$MQTT_PASSWORD" \
+  -t lab/tt900 -q 1 -m 21.5
+docker exec talos-mosquitto mosquitto_pub -u talos -P "$MQTT_PASSWORD" \
+  -t lab/tt900 -q 1 -m '{"value": 22, "quality": 192}'
 
 curl localhost:3000/api/measurements/TT-900.PV/latest
 ```
@@ -721,8 +734,8 @@ problemas.
 | `SIM_TAGS`                  | `4`                        | Tags do simulador (acima de 4, geradas para teste de carga)       |
 | `MQTT_ENABLED`              | `false`                    | Liga a fonte MQTT (`true` no `.env.example`)                      |
 | `MQTT_URL`                  | `mqtt://localhost:1883`    | Broker (`mqtt`, `mqtts`, `tcp`, `ws` ou `wss`)                    |
-| `MQTT_USERNAME`             | vazio                      | Usuário do broker (vazio = sem autenticação)                      |
-| `MQTT_PASSWORD`             | vazio                      | Senha do broker                                                   |
+| `MQTT_USERNAME`             | vazio                      | Usuário do broker (o compose o cria no Mosquitto)                 |
+| `MQTT_PASSWORD`             | vazio                      | Senha do broker (vazia = anônimo, só com `MQTT_BIND` local)       |
 | `MODBUS_ENABLED`            | `false`                    | Liga a fonte Modbus TCP                                           |
 | `MODBUS_HOST`               | `localhost`                | Equipamento Modbus                                                |
 | `MODBUS_PORT`               | `502`                      | Porta (o simulador usa 5020)                                      |
@@ -841,7 +854,7 @@ Principais resultados, numa única máquina (Core i7-10750H, 32 GB, Windows 11):
 ```
 docker-compose.yml        TimescaleDB e Mosquitto (+ API e Adminer, opcionais)
 Dockerfile                imagem da API
-docker/mosquitto/         configuração do broker MQTT de desenvolvimento
+docker/mosquitto/         configuração e subida do broker MQTT (senha pelo .env)
 public/                   dashboard (sem build)
   index.html, login.html
   css/dashboard.css
