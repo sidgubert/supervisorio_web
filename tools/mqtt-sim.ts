@@ -13,11 +13,13 @@
  *
  * Variáveis: MQTT_SIM_URL (padrão mqtt://localhost:1883), MQTT_SIM_TOPICS
  * (padrão 4), MQTT_SIM_INTERVAL_MS (padrão 1000), MQTT_SIM_QOS (0 ou 1,
- * padrão 1). Para a fonte MQTT gravar, cadastre uma tag por tópico:
+ * padrão 1), MQTT_SIM_USERNAME/MQTT_SIM_PASSWORD (padrão: MQTT_USERNAME e
+ * MQTT_PASSWORD, as mesmas da API). Para a fonte MQTT gravar, cadastre uma tag por tópico:
  *
  *   curl -X POST localhost:3000/api/tags -H 'Content-Type: application/json' \
  *     -d '{"tag":"MQTT-001.PV","source":"mqtt","address":"talos/sim/001"}'
  */
+import 'dotenv/config';
 import { connect } from 'mqtt';
 import { generatedSignal, sampleSignal } from '../src/sources/simulator/signal';
 
@@ -25,6 +27,9 @@ const url = process.env.MQTT_SIM_URL ?? 'mqtt://localhost:1883';
 const count = Number(process.env.MQTT_SIM_TOPICS ?? 4);
 const interval = Number(process.env.MQTT_SIM_INTERVAL_MS ?? 1000);
 const qos = process.env.MQTT_SIM_QOS === '0' ? 0 : 1;
+// Credenciais do broker: as do simulador ou, na falta delas, as da API (.env).
+const username = process.env.MQTT_SIM_USERNAME || process.env.MQTT_USERNAME || undefined;
+const password = process.env.MQTT_SIM_PASSWORD || process.env.MQTT_PASSWORD || undefined;
 
 if (!Number.isInteger(count) || count < 1 || !Number.isFinite(interval) || interval < 10) {
   console.error('MQTT_SIM_TOPICS deve ser inteiro >= 1 e MQTT_SIM_INTERVAL_MS >= 10');
@@ -37,7 +42,12 @@ const topics = Array.from({ length: count }, (_, i) => ({
   spec: { ...generatedSignal(i + 5), tag: `mqtt-${i + 1}` },
 }));
 
-const client = connect(url, { clientId: `talos-mqtt-sim-${process.pid}`, reconnectPeriod: 2000 });
+const client = connect(url, {
+  clientId: `talos-mqtt-sim-${process.pid}`,
+  reconnectPeriod: 2000,
+  username,
+  password,
+});
 let sent = 0;
 client.on('connect', () => console.log(`Simulador MQTT conectado a ${url}`));
 client.on('error', (err) => console.error(`Erro MQTT: ${err.message}`));

@@ -208,8 +208,20 @@ milissegundos; sem ele, vale o instante de recebimento. `quality` (ou `q`) é
 o byte de qualidade (0–255). Payloads em outro formato são descartados, com
 aviso no log.
 
-Para testar com o broker do `docker compose` (sem autenticação: só para
-laboratório):
+O broker do `docker compose` (Mosquitto) segue o `.env`
+(`docker/mosquitto/entrypoint.sh`):
+
+- Com `MQTT_USERNAME` e `MQTT_PASSWORD` preenchidos, cria esse usuário no
+  arquivo de senhas e recusa conexões anônimas. A API, o simulador MQTT
+  (`npm run sim:mqtt` e o perfil `simulators`) usam as mesmas credenciais.
+- Sem senha, aceita conexões anônimas, mas só enquanto a porta 1883 fica
+  nesta máquina (`MQTT_BIND=127.0.0.1`, o padrão). Com `MQTT_BIND=0.0.0.0`
+  e sem senha, o broker não sobe e explica o motivo no log
+  (`docker logs talos-mosquitto`).
+- O broker não tem TLS: fora da rede local, use `mqtts://` num broker com
+  certificado, ou uma VPN.
+
+Para testar (sem as opções `-u`/`-P` se o broker estiver sem senha):
 
 ```bash
 # cadastra uma tag MQTT
@@ -217,9 +229,10 @@ curl -X POST localhost:3000/api/tags -H 'Content-Type: application/json' \
   -d '{"tag":"TT-900.PV","unit":"C","source":"mqtt","address":"lab/tt900"}'
 
 # publica valores
-docker exec talos-mosquitto mosquitto_pub -t lab/tt900 -q 1 -m 21.5
-docker exec talos-mosquitto mosquitto_pub -t lab/tt900 -q 1 \
-  -m '{"value": 22, "quality": 192}'
+docker exec talos-mosquitto mosquitto_pub -u talos -P "$MQTT_PASSWORD" \
+  -t lab/tt900 -q 1 -m 21.5
+docker exec talos-mosquitto mosquitto_pub -u talos -P "$MQTT_PASSWORD" \
+  -t lab/tt900 -q 1 -m '{"value": 22, "quality": 192}'
 
 curl localhost:3000/api/measurements/TT-900.PV/latest
 ```
@@ -716,13 +729,14 @@ problemas.
 | `AUTH_PASSWORD`             | vazio                      | Senha inicial dele (8+ caracteres; só enquanto não há usuários)   |
 | `AUTH_SECRET`               | vazio                      | Segredo que assina os tokens (32+ caracteres aleatórios)          |
 | `ALLOWED_ORIGINS`           | vazio (a própria origem)   | Origens que podem abrir o socket.io pelo navegador (vírgula)      |
+| `TRUST_PROXY`               | `false`                    | Proxies confiáveis (saltos ou IPs/sub-redes); ver [HTTPS](#https) |
 | `SIM_ENABLED`               | `true`                     | Liga o simulador de senoides                                      |
 | `SIM_INTERVAL_MS`           | `1000`                     | Intervalo do simulador                                            |
 | `SIM_TAGS`                  | `4`                        | Tags do simulador (acima de 4, geradas para teste de carga)       |
 | `MQTT_ENABLED`              | `false`                    | Liga a fonte MQTT (`true` no `.env.example`)                      |
 | `MQTT_URL`                  | `mqtt://localhost:1883`    | Broker (`mqtt`, `mqtts`, `tcp`, `ws` ou `wss`)                    |
-| `MQTT_USERNAME`             | vazio                      | Usuário do broker (vazio = sem autenticação)                      |
-| `MQTT_PASSWORD`             | vazio                      | Senha do broker                                                   |
+| `MQTT_USERNAME`             | vazio                      | Usuário do broker (o compose o cria no Mosquitto)                 |
+| `MQTT_PASSWORD`             | vazio                      | Senha do broker (vazia = anônimo, só com `MQTT_BIND` local)       |
 | `MODBUS_ENABLED`            | `false`                    | Liga a fonte Modbus TCP                                           |
 | `MODBUS_HOST`               | `localhost`                | Equipamento Modbus                                                |
 | `MODBUS_PORT`               | `502`                      | Porta (o simulador usa 5020)                                      |
@@ -755,6 +769,46 @@ docker compose --profile app up -d --build
   (4840) e MQTT (publica em `talos/sim/001`...). Da API em container, use
   `MODBUS_HOST=modbus-sim` e `OPCUA_ENDPOINT=opc.tcp://opcua-sim:4840`.
 - Pare o `npm run start:dev` antes: os dois usam a porta 3000.
+
+### HTTPS
+
+Para implantar numa máquina limpa (login, broker com senha e HTTPS, só com
+Docker), siga [docs/implantacao.md](docs/implantacao.md).
+
+O perfil `https` põe um proxy reverso ([Caddy](https://caddyserver.com)) com
+TLS na frente da API em container. Ele repassa o painel, a API, o SSE e o
+WebSocket, e responde em `https://localhost` (ou no seu domínio):
+
+```bash
+# no .env
+TRUST_PROXY=uniquelocal   # a API confia no X-Forwarded-* vindo do proxy
+API_BIND=127.0.0.1        # a porta 3000 deixa de aceitar conexões de fora
+# TALOS_DOMAIN=scada.exemplo.com
+# TALOS_TLS=internal      # ou um e-mail (Let's Encrypt), ou certificado próprio
+
+docker compose --profile app --profile https up -d --build
+```
+
+- **Certificado.** `TALOS_TLS=internal` (padrão) usa uma autoridade
+  certificadora própria do Caddy: bom para laboratório, mas o navegador
+  avisa até você confiar na raiz dela
+  (`docker compose cp https:/data/caddy/pki/authorities/local/root.crt .` e
+  importe o arquivo no sistema). Com um domínio público apontando para a
+  máquina e as portas 80 e 443 abertas, `TALOS_TLS=seu-email@exemplo.com`
+  obtém e renova o certificado no Let's Encrypt. Para um certificado da
+  empresa, copie `cert.pem` e `key.pem` para `docker/caddy/certs/` (fora do
+  git) e use `TALOS_TLS=/certs/cert.pem /certs/key.pem`.
+- **`TRUST_PROXY`.** Com ele, a API passa a usar o IP real do cliente no
+  limite de tentativas de login e marca o cookie de sessão como `Secure`.
+  Aceita `false` (padrão), o número de proxies na frente (`1`) ou uma lista de
+  IPs, sub-redes e as palavras `loopback`, `linklocal` e `uniquelocal`. Não
+  aceita `true`: confiar em qualquer origem deixaria o cliente forjar o
+  próprio IP e escapar do limite de tentativas. Pelo mesmo motivo, deixe
+  `API_BIND=127.0.0.1` quando usar o proxy.
+- **Cabeçalhos.** O proxy acrescenta `Strict-Transport-Security`,
+  `X-Content-Type-Options: nosniff` e `Referrer-Policy: same-origin`.
+- Se o painel for aberto por outro nome além de `TALOS_DOMAIN`, inclua-o em
+  `ALLOWED_ORIGINS` (ex: `https://scada.exemplo.com`).
 
 ## Migrations
 
@@ -841,7 +895,8 @@ Principais resultados, numa única máquina (Core i7-10750H, 32 GB, Windows 11):
 ```
 docker-compose.yml        TimescaleDB e Mosquitto (+ API e Adminer, opcionais)
 Dockerfile                imagem da API
-docker/mosquitto/         configuração do broker MQTT de desenvolvimento
+docker/mosquitto/         configuração e subida do broker MQTT (senha pelo .env)
+docker/caddy/             proxy reverso com HTTPS (perfil https)
 public/                   dashboard (sem build)
   index.html, login.html
   css/dashboard.css
@@ -928,9 +983,9 @@ que só se justifica se outras dependências passarem a exigir.
   desativando o usuário ou trocando a senha dele. O
   perfil dos usuários ativos fica em memória, o que supõe uma única instância
   da API. Um padrão como JWT/OIDC com renovação resolveria os dois pontos.
-- **HTTPS.** A API fala HTTP puro (e não libera CORS: só o próprio dashboard,
-  servido por ela, a chama pelo navegador). Fora do laboratório: pôr um proxy
-  com HTTPS na frente.
+- **TLS no broker MQTT.** O Mosquitto do compose exige senha quando exposto à
+  rede, mas não cifra o tráfego (porta 1883). Para dispositivos fora da rede
+  local, falta um listener `mqtts` (8883) com certificado.
 
 ## Licença
 
