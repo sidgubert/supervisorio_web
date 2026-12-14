@@ -75,7 +75,9 @@ services:
       PORT: 3000
       MQTT_URL: mqtt://mosquitto:1883
     ports:
-      - '${PORT:-3000}:3000'
+      # Com o perfil https, use API_BIND=127.0.0.1: o acesso de fora passa
+      # só pelo proxy, e ninguém forja X-Forwarded-For direto na porta 3000.
+      - '${API_BIND:-0.0.0.0}:${PORT:-3000}:3000'
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     volumes:
@@ -86,6 +88,31 @@ services:
       mosquitto:
         condition: service_started
     profiles: ['app']
+
+  # Proxy reverso com HTTPS (Caddy) na frente da API em container:
+  #   docker compose --profile app --profile https up -d --build
+  # No .env: TRUST_PROXY=uniquelocal (a API confia no X-Forwarded-* do proxy),
+  # API_BIND=127.0.0.1 e, se for o caso, TALOS_DOMAIN e TALOS_TLS (ver
+  # docker/caddy/Caddyfile). Painel em https://localhost (ou no domínio).
+  https:
+    image: caddy:2.11.2-alpine
+    container_name: talos-https
+    restart: unless-stopped
+    environment:
+      TALOS_DOMAIN: ${TALOS_DOMAIN:-localhost}
+      TALOS_TLS: ${TALOS_TLS:-internal}
+    ports:
+      - '${HTTPS_BIND:-0.0.0.0}:80:80'
+      - '${HTTPS_BIND:-0.0.0.0}:443:443'
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./docker/caddy/certs:/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_started
+    profiles: ['https']
 
   # Simuladores de equipamentos (opcionais), para testar as fontes sem hardware:
   #   docker compose --profile simulators up -d --build
@@ -145,3 +172,5 @@ volumes:
   timescale_data:
   opcua_pki:
   opcua_sim_pki:
+  caddy_data:
+  caddy_config:

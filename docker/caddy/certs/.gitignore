@@ -1,0 +1,3 @@
+# Certificado próprio (TALOS_TLS=/certs/cert.pem /certs/key.pem). Fora do git.
+*
+!.gitignore

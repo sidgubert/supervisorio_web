@@ -729,6 +729,7 @@ problemas.
 | `AUTH_PASSWORD`             | vazio                      | Senha inicial dele (8+ caracteres; só enquanto não há usuários)   |
 | `AUTH_SECRET`               | vazio                      | Segredo que assina os tokens (32+ caracteres aleatórios)          |
 | `ALLOWED_ORIGINS`           | vazio (a própria origem)   | Origens que podem abrir o socket.io pelo navegador (vírgula)      |
+| `TRUST_PROXY`               | `false`                    | Proxies confiáveis (saltos ou IPs/sub-redes); ver [HTTPS](#https) |
 | `SIM_ENABLED`               | `true`                     | Liga o simulador de senoides                                      |
 | `SIM_INTERVAL_MS`           | `1000`                     | Intervalo do simulador                                            |
 | `SIM_TAGS`                  | `4`                        | Tags do simulador (acima de 4, geradas para teste de carga)       |
@@ -768,6 +769,43 @@ docker compose --profile app up -d --build
   (4840) e MQTT (publica em `talos/sim/001`...). Da API em container, use
   `MODBUS_HOST=modbus-sim` e `OPCUA_ENDPOINT=opc.tcp://opcua-sim:4840`.
 - Pare o `npm run start:dev` antes: os dois usam a porta 3000.
+
+### HTTPS
+
+O perfil `https` põe um proxy reverso ([Caddy](https://caddyserver.com)) com
+TLS na frente da API em container. Ele repassa o painel, a API, o SSE e o
+WebSocket, e responde em `https://localhost` (ou no seu domínio):
+
+```bash
+# no .env
+TRUST_PROXY=uniquelocal   # a API confia no X-Forwarded-* vindo do proxy
+API_BIND=127.0.0.1        # a porta 3000 deixa de aceitar conexões de fora
+# TALOS_DOMAIN=scada.exemplo.com
+# TALOS_TLS=internal      # ou um e-mail (Let's Encrypt), ou certificado próprio
+
+docker compose --profile app --profile https up -d --build
+```
+
+- **Certificado.** `TALOS_TLS=internal` (padrão) usa uma autoridade
+  certificadora própria do Caddy: bom para laboratório, mas o navegador
+  avisa até você confiar na raiz dela
+  (`docker compose cp https:/data/caddy/pki/authorities/local/root.crt .` e
+  importe o arquivo no sistema). Com um domínio público apontando para a
+  máquina e as portas 80 e 443 abertas, `TALOS_TLS=seu-email@exemplo.com`
+  obtém e renova o certificado no Let's Encrypt. Para um certificado da
+  empresa, copie `cert.pem` e `key.pem` para `docker/caddy/certs/` (fora do
+  git) e use `TALOS_TLS=/certs/cert.pem /certs/key.pem`.
+- **`TRUST_PROXY`.** Com ele, a API passa a usar o IP real do cliente no
+  limite de tentativas de login e marca o cookie de sessão como `Secure`.
+  Aceita `false` (padrão), o número de proxies na frente (`1`) ou uma lista de
+  IPs, sub-redes e as palavras `loopback`, `linklocal` e `uniquelocal`. Não
+  aceita `true`: confiar em qualquer origem deixaria o cliente forjar o
+  próprio IP e escapar do limite de tentativas. Pelo mesmo motivo, deixe
+  `API_BIND=127.0.0.1` quando usar o proxy.
+- **Cabeçalhos.** O proxy acrescenta `Strict-Transport-Security`,
+  `X-Content-Type-Options: nosniff` e `Referrer-Policy: same-origin`.
+- Se o painel for aberto por outro nome além de `TALOS_DOMAIN`, inclua-o em
+  `ALLOWED_ORIGINS` (ex: `https://scada.exemplo.com`).
 
 ## Migrations
 
@@ -855,6 +893,7 @@ Principais resultados, numa única máquina (Core i7-10750H, 32 GB, Windows 11):
 docker-compose.yml        TimescaleDB e Mosquitto (+ API e Adminer, opcionais)
 Dockerfile                imagem da API
 docker/mosquitto/         configuração e subida do broker MQTT (senha pelo .env)
+docker/caddy/             proxy reverso com HTTPS (perfil https)
 public/                   dashboard (sem build)
   index.html, login.html
   css/dashboard.css
@@ -941,9 +980,9 @@ que só se justifica se outras dependências passarem a exigir.
   desativando o usuário ou trocando a senha dele. O
   perfil dos usuários ativos fica em memória, o que supõe uma única instância
   da API. Um padrão como JWT/OIDC com renovação resolveria os dois pontos.
-- **HTTPS.** A API fala HTTP puro (e não libera CORS: só o próprio dashboard,
-  servido por ela, a chama pelo navegador). Fora do laboratório: pôr um proxy
-  com HTTPS na frente.
+- **TLS no broker MQTT.** O Mosquitto do compose exige senha quando exposto à
+  rede, mas não cifra o tráfego (porta 1883). Para dispositivos fora da rede
+  local, falta um listener `mqtts` (8883) com certificado.
 
 ## Licença
 

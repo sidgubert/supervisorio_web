@@ -38,6 +38,7 @@ describe('validateEnv', () => {
       AUTH_PASSWORD: '',
       AUTH_SECRET: '',
       ALLOWED_ORIGINS: [],
+      TRUST_PROXY: false,
       ALARM_HYSTERESIS_PCT: 2,
       RETENTION_ENABLED: false,
       RETENTION_DAYS: 90,
@@ -111,6 +112,18 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ MQTT_PASSWORD: 'segredo' })).toThrow(/MQTT_USERNAME/);
     const ok = validateEnv({ MQTT_USERNAME: 'talos', MQTT_PASSWORD: 'segredo' });
     expect(ok.MQTT_USERNAME).toBe('talos');
+  });
+
+  it('TRUST_PROXY: false, saltos ou lista de IPs/sub-redes', () => {
+    expect(validateEnv({ TRUST_PROXY: 'false' }).TRUST_PROXY).toBe(false);
+    expect(validateEnv({ TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
+    expect(
+      validateEnv({ TRUST_PROXY: 'loopback, 172.16.0.0/12,10.0.0.5,fd00::/8' }).TRUST_PROXY,
+    ).toEqual(['loopback', '172.16.0.0/12', '10.0.0.5', 'fd00::/8']);
+    // "true" confiaria em qualquer X-Forwarded-For, inclusive forjado pelo cliente.
+    for (const v of ['true', '0', '11', 'proxy', '10.0.0.0/33', '10.0.0.1/8/2']) {
+      expect(() => validateEnv({ TRUST_PROXY: v })).toThrow(/TRUST_PROXY/);
+    }
   });
 
   it('ALLOWED_ORIGINS: lista de origens http(s), sem caminho', () => {
