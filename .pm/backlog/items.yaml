@@ -4,6 +4,8 @@
 # Objetivo usado no alinhamento (goal alignment):
 #   Elevar o nível de prontidão e segurança da plataforma para implantação real
 #   em ambiente industrial conectado à internet.
+#   Objetivo imediato (revisão de 15/12/2026): fechar a versão final do artigo
+#   do TCC coerente com o código publicado.
 #
 # Campos: priority HIGH | MEDIUM | LOW; complexity simple | medium | complex;
 # status READY | IN_PROGRESS | DONE | BLOCKED; dependencies = itens que precisam
@@ -91,10 +93,17 @@ items:
     priority: MEDIUM
     complexity: complex
     estimated_hours: 16
-    status: BLOCKED
+    status: READY
     created_at: '2026-11-15T12:00:00Z'
-    tags: [test, performance, experiment]
-    dependencies: [BL-007]
+    tags: [test, performance, experiment, deploy]
+    dependencies: [BL-009]
+    notes: >-
+      Revisão de 15/12/2026: uma bateria A/B foi feita em VM de 4 vCPU após a
+      correção do buffer (PR #8; teto de cerca de 25 mil amostras/s, uma
+      execução por nível). Continua faltando servidor dedicado, gerador de
+      carga em outra máquina e cinco execuções por nível. A dependência de
+      BL-007 foi trocada por BL-009: o ensaio usa o compose da main, não o
+      teste por terceiros. Precisa de hardware (servidor + segunda máquina).
 
   - id: BL-006
     title: Avaliar formalmente a usabilidade do painel web
@@ -107,11 +116,16 @@ items:
       do painel para uso por operadores em ambiente industrial.
     priority: MEDIUM
     complexity: complex
-    estimated_hours: 20
+    estimated_hours: 14
     status: READY
     created_at: '2026-11-15T12:00:00Z'
-    tags: [test, usability, documentation]
-    dependencies: []
+    tags: [test, usability, documentation, artigo]
+    dependencies: [BL-009]
+    notes: >-
+      Revisão de 15/12/2026: roteiro v1 pronto
+      (https://claude.ai/artifact/3WF5g4MM47wUoPB2iCY5cc), com suposições S1-S7
+      a confirmar. Restam recrutar cinco participantes, aplicar, tabular o SUS
+      e escrever os achados (estimativa caiu de 20 h para 14 h).
 
   - id: BL-007
     title: Testar a implantação por terceiros em máquina limpa
@@ -128,8 +142,12 @@ items:
     estimated_hours: 8
     status: READY
     created_at: '2026-11-15T12:00:00Z'
-    tags: [test, deploy, documentation]
-    dependencies: [BL-003, BL-004]
+    tags: [test, deploy, documentation, artigo]
+    dependencies: [BL-003, BL-004, BL-009]
+    notes: >-
+      Revisão de 15/12/2026: protocolo pronto em docs/implantacao.md, seção 5.
+      Os voluntários seguem o README da main, por isso depende de BL-009. Ao
+      concluir, preencher o TODO de resultados.tex (limitações).
 
   - id: BL-008
     title: Módulo de detecção de anomalias em séries temporais
@@ -147,3 +165,53 @@ items:
     created_at: '2026-11-15T12:00:00Z'
     tags: [feature, machine-learning, analytics]
     dependencies: []
+
+  - id: BL-009
+    title: Revisar e mesclar os PRs #8 e #9 na main
+    description: >-
+      O PR #8 (ensaio de carga após a correção do buffer em docs/experimentos.md)
+      e o PR #9 (broker MQTT com senha, HTTPS com Caddy e docs/implantacao.md)
+      estão abertos, com CI verde e sem conflito entre si. Enquanto não entram,
+      a main ainda marca BL-001/002 como READY, o README não traz o roteiro
+      seguro de implantação e o artigo não pode citar um commit que contenha o
+      que descreve. Ação do Sid: revisar e mesclar (ordem indiferente).
+    priority: HIGH
+    complexity: simple
+    estimated_hours: 1
+    status: READY
+    created_at: '2026-12-15T12:00:00Z'
+    tags: [deploy, security, artigo, review]
+    dependencies: []
+
+  - id: BL-010
+    title: Atualizar o artigo com MQTT autenticado, HTTPS e o commit final
+    description: >-
+      O artigo revisado em 14/12 ainda diz, em resultados.tex (limitações), que
+      o broker não exige autenticação e que a comunicação não é cifrada, e a
+      conclusão lista HTTPS como trabalho futuro; a metodologia cita o commit
+      07d90094. Com BL-003 e BL-004 na main, reescrever esses trechos (segurança
+      para implantação conectada à internet), descrever o perfil https e o
+      broker com senha na metodologia, trocar o commit citado pelo da main após
+      a fusão e recompilar o PDF.
+    priority: HIGH
+    complexity: simple
+    estimated_hours: 2
+    status: READY
+    created_at: '2026-12-15T12:00:00Z'
+    tags: [documentation, artigo, security]
+    dependencies: [BL-009]
+
+  - id: BL-011
+    title: Preencher orientador e e-mails no cabeçalho do artigo
+    description: >-
+      main.tex ainda tem "Nome do Orientador" e um TODO para confirmar o nome do
+      orientador do TCC e os e-mails dos autores. Depende só da informação do
+      Sid; sem isso o artigo não pode ser entregue.
+    priority: HIGH
+    complexity: simple
+    estimated_hours: 0.5
+    status: BLOCKED
+    created_at: '2026-12-15T12:00:00Z'
+    tags: [documentation, artigo]
+    dependencies: []
+    notes: Bloqueado aguardando o Sid informar nome do orientador e e-mails.
