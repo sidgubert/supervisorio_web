@@ -1,0 +1,24 @@
+# Proxy reverso com HTTPS na frente da API (perfil https do docker compose).
+# Repassa o painel, a API, o SSE e o WebSocket (socket.io) para api:3000.
+#
+# TALOS_DOMAIN: nome pelo qual o painel é acessado (padrão localhost).
+# TALOS_TLS: de onde vem o certificado
+#   internal                         autoridade própria do Caddy (laboratório; o
+#                                    navegador avisa até você confiar nela)
+#   seu-email@exemplo.com            Let's Encrypt (domínio público, portas 80 e
+#                                    443 alcançáveis pela internet)
+#   /certs/cert.pem /certs/key.pem   certificado próprio, em docker/caddy/certs
+{$TALOS_DOMAIN:localhost} {
+	tls {$TALOS_TLS:internal}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	# O Caddy envia X-Forwarded-For e X-Forwarded-Proto (a API usa com
+	# TRUST_PROXY) e não acumula o SSE (text/event-stream) em buffer.
+	reverse_proxy api:3000
+}

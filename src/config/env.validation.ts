@@ -8,6 +8,7 @@
  * Os valores retornados já vêm convertidos (number/boolean), e é isso que o
  * ConfigService.get() devolve.
  */
+import { isIP } from 'net';
 
 export interface Env {
   DB_HOST: string;
@@ -56,6 +57,13 @@ export interface Env {
    * /live pelo navegador. Vazia = só a própria origem da API.
    */
   ALLOWED_ORIGINS: string[];
+  /**
+   * Proxies reversos confiáveis (Express "trust proxy"): false (nenhum), um
+   * número de saltos ou uma lista de IPs/sub-redes/palavras como loopback e
+   * uniquelocal. Atrás do proxy HTTPS, faz a API ver o IP real do cliente (no
+   * limite de tentativas de login) e o protocolo https (cookie Secure).
+   */
+  TRUST_PROXY: TrustProxy;
   /** Banda morta padrão dos alarmes, em % do |limite| (quando a tag não define a sua). */
   ALARM_HYSTERESIS_PCT: number;
   /** Retenção do histórico bruto (TimescaleDB). */
@@ -75,6 +83,11 @@ export const OPCUA_SECURITY_POLICIES = [
   'Aes256_Sha256_RsaPss',
 ] as const;
 export type OpcUaSecurityPolicy = (typeof OPCUA_SECURITY_POLICIES)[number];
+
+export type TrustProxy = false | number | string[];
+
+/** Palavras que o Express aceita em "trust proxy", além de IPs e sub-redes. */
+const TRUST_PROXY_KEYWORDS = ['loopback', 'linklocal', 'uniquelocal'];
 
 /** Valor de exemplo do .env.example: recusado com a autenticação ligada. */
 export const EXAMPLE_AUTH_SECRET = 'troque-por-um-segredo-aleatorio-de-32-caracteres-ou-mais';
@@ -178,6 +191,36 @@ export function validateEnv(raw: Raw): Env {
     return valid;
   };
 
+  /** "trust proxy": vazio/false, número de saltos ou lista de IPs/sub-redes. */
+  const trustProxy = (key: string): TrustProxy => {
+    const v = str(key, 'false').trim();
+    if (v === 'false') return false;
+    if (/^\d+$/.test(v)) {
+      const n = Number(v);
+      if (n >= 1 && n <= 10) return n;
+    }
+    const list = v
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const bad = list.filter((p) => {
+      if (TRUST_PROXY_KEYWORDS.includes(p)) return false;
+      const [ip, bits, extra] = p.split('/');
+      if (extra !== undefined || isIP(ip) === 0) return true;
+      if (bits === undefined) return false;
+      const max = isIP(ip) === 4 ? 32 : 128;
+      return !/^\d+$/.test(bits) || Number(bits) > max;
+    });
+    if (v === 'true' || list.length === 0 || bad.length > 0) {
+      errors.push(
+        `${key}="${v}" deve ser false, um número de saltos (1 a 10) ou uma lista de ` +
+          `IPs/sub-redes (ex: 172.16.0.0/12) ou ${TRUST_PROXY_KEYWORDS.join(', ')}`,
+      );
+      return false;
+    }
+    return list;
+  };
+
   const env: Env = {
     DB_HOST: str('DB_HOST', 'localhost'),
     DB_PORT: int('DB_PORT', 5432, 1, 65535),
@@ -218,6 +261,7 @@ export function validateEnv(raw: Raw): Env {
     AUTH_PASSWORD: str('AUTH_PASSWORD', ''),
     AUTH_SECRET: str('AUTH_SECRET', ''),
     ALLOWED_ORIGINS: origins('ALLOWED_ORIGINS'),
+    TRUST_PROXY: trustProxy('TRUST_PROXY'),
     ALARM_HYSTERESIS_PCT: num('ALARM_HYSTERESIS_PCT', 2, 0, 50),
     RETENTION_ENABLED: bool('RETENTION_ENABLED', false),
     RETENTION_DAYS: int('RETENTION_DAYS', 90, MIN_RETENTION_DAYS, 36_500),
@@ -233,6 +277,11 @@ export function validateEnv(raw: Raw): Env {
           "(gere com: node -e \"console.log(require('crypto').randomBytes(32).toString('base64url'))\")",
       );
     }
+  }
+
+  // O MQTT 3.1.1 não admite senha sem usuário; o broker recusaria a conexão.
+  if (env.MQTT_PASSWORD && !env.MQTT_USERNAME) {
+    errors.push('MQTT_PASSWORD definida sem MQTT_USERNAME: defina os dois');
   }
 
   if (errors.length > 0) {
