@@ -22,6 +22,11 @@ async function bootstrap() {
   });
 
   const config = app.get<ConfigService<Env, true>>(ConfigService);
+  // Atrás do proxy HTTPS (perfil https do compose): req.ip passa a ser o IP do
+  // cliente (X-Forwarded-For) e req.secure, true (X-Forwarded-Proto), o que
+  // marca o cookie de sessão como Secure.
+  const trustProxy = config.get('TRUST_PROXY', { infer: true });
+  if (trustProxy !== false) app.set('trust proxy', trustProxy);
   // socket.io: recusa no handshake as origens fora de ALLOWED_ORIGINS.
   app.useWebSocketAdapter(
     new OriginCheckedIoAdapter(app, config.get('ALLOWED_ORIGINS', { infer: true })),

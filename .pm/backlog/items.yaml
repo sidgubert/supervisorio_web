@@ -55,7 +55,7 @@ items:
     priority: HIGH
     complexity: medium
     estimated_hours: 4
-    status: READY
+    status: DONE
     created_at: '2026-11-15T12:00:00Z'
     tags: [bug, security, mqtt, deploy]
     dependencies: []
@@ -73,7 +73,7 @@ items:
     priority: HIGH
     complexity: complex
     estimated_hours: 8
-    status: READY
+    status: DONE
     created_at: '2026-11-15T12:00:00Z'
     tags: [feature, security, https, deploy]
     dependencies: []
@@ -126,7 +126,7 @@ items:
     priority: MEDIUM
     complexity: complex
     estimated_hours: 8
-    status: BLOCKED
+    status: READY
     created_at: '2026-11-15T12:00:00Z'
     tags: [test, deploy, documentation]
     dependencies: [BL-003, BL-004]
